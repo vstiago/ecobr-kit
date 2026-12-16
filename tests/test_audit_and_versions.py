@@ -286,3 +286,74 @@ self.addEventListener("activate", (ev) => {
     )
     assert any("packages[0]" in err for err in errs)
     assert any("remotes[0]" in err for err in errs)
+
+
+def test_wave3_r3_non_dict_json_guards(tmp_path: Path) -> None:
+    web_dir = tmp_path / "web"
+    _create_clean_web_dir(web_dir)
+    (web_dir / "manifest.webmanifest").write_text("[]", encoding="utf-8")
+    issues = audit_web_dir(WebAuditConfig(web_dir=web_dir, cache_prefix="app-teste-"))
+    assert any(
+        i.code == "manifest-invalid-json" and "Objeto JSON raiz esperado" in i.message
+        for i in issues
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "1.2.3"\n',
+        encoding="utf-8",
+    )
+    (repo / "README.md").write_text("Versão v1.2.3\n", encoding="utf-8")
+    (repo / "server.json").write_text("[]", encoding="utf-8")
+    (repo / "glama.json").write_text("[]", encoding="utf-8")
+    errs = check_project_versions(
+        VersionCheckConfig(
+            root=repo,
+            server_json_rel="server.json",
+            glama_json_rel="glama.json",
+            readme_rel="README.md",
+        )
+    )
+    assert any("server.json: objeto JSON raiz esperado" in e for e in errs)
+    assert any("glama.json: objeto JSON raiz esperado" in e for e in errs)
+
+    (repo / "glama.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": "vstiago",
+            }
+        ),
+        encoding="utf-8",
+    )
+    errs_str = check_project_versions(
+        VersionCheckConfig(
+            root=repo,
+            server_json_rel=None,
+            glama_json_rel="glama.json",
+            expected_maintainer="vstiago",
+            readme_rel="README.md",
+        )
+    )
+    assert any("ausente em maintainers" in e for e in errs_str)
+
+    (repo / "glama.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    errs_null = check_project_versions(
+        VersionCheckConfig(
+            root=repo,
+            server_json_rel=None,
+            glama_json_rel="glama.json",
+            expected_maintainer="vstiago",
+            readme_rel="README.md",
+        )
+    )
+    assert any("ausente em maintainers" in e for e in errs_null)

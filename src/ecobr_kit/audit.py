@@ -247,29 +247,44 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
         else:
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if not manifest.get("id"):
+                if not isinstance(manifest, dict):
                     issues.append(
                         AuditIssue(
                             level="error",
-                            code="manifest-missing-id",
+                            code="manifest-invalid-json",
                             path="manifest.webmanifest",
-                            message="Campo obrigatório 'id' ausente em manifest.webmanifest.",
+                            message="Objeto JSON raiz esperado em manifest.webmanifest.",
                         )
                     )
-                for icon in manifest.get("icons", []):
-                    raw_src = str(icon.get("src", "")).strip()
-                    if not raw_src:
-                        continue
-                    rel_icon, icon_path = _resolve_web_asset(web_dir, raw_src)
-                    if icon_path is None or not icon_path.is_file():
+                else:
+                    if not manifest.get("id"):
                         issues.append(
                             AuditIssue(
                                 level="error",
-                                code="manifest-missing-icon",
+                                code="manifest-missing-id",
                                 path="manifest.webmanifest",
-                                message=f"Ícone listado no manifesto não existe: {rel_icon}.",
+                                message="Campo obrigatório 'id' ausente em manifest.webmanifest.",
                             )
                         )
+                    icons = manifest.get("icons", [])
+                    if isinstance(icons, list):
+                        for icon in icons:
+                            if not isinstance(icon, dict):
+                                continue
+                            raw_src = str(icon.get("src", "")).strip()
+                            if not raw_src:
+                                continue
+                            rel_icon, icon_path = _resolve_web_asset(web_dir, raw_src)
+                            if icon_path is None or not icon_path.is_file():
+                                msg = f"Ícone listado no manifesto não existe: {rel_icon}."
+                                issues.append(
+                                    AuditIssue(
+                                        level="error",
+                                        code="manifest-missing-icon",
+                                        path="manifest.webmanifest",
+                                        message=msg,
+                                    )
+                                )
             except json.JSONDecodeError as exc:
                 issues.append(
                     AuditIssue(

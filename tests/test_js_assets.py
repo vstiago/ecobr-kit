@@ -794,3 +794,93 @@ assert.equal(badFallback.type, "error");
         text=True,
     )
     assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+
+
+def test_wave3_r3_js_regressions() -> None:
+    node = shutil.which("node")
+    assert node is not None
+
+    script = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+const jsDir = process.argv[2];
+
+// 1. share-card strips valid opaque #...&s= tokens while blocking query/formatted/numeric/UUID PII
+const scMod = await import(pathToFileURL(path.join(jsDir, "share-card.js")).href);
+const base = { siteId: "estudante", slug: "sisu", title: "SISU 2026" };
+assert.equal(
+  scMod.buildSafeCardPayload({
+    ...base,
+    shareUrl: "https://vstiago.github.io/estudante-br/#sisu&s=eyJ2IjoxfQ-12345678901-ab",
+  }).ok,
+  true,
+);
+for (const badUrl of [
+  "https://vstiago.github.io/estudante-br/?foo=1&s=12345678900",
+  "https://vstiago.github.io/estudante-br/?foo=1&s=joao@email.com",
+  "https://vstiago.github.io/estudante-br/#sisu&s=123.456.789-00",
+  "https://vstiago.github.io/estudante-br/#sisu&s=joao@email.com",
+  "https://vstiago.github.io/estudante-br/#sisu&s=12.345.678/0001-99",
+  "https://vstiago.github.io/estudante-br/#s=12345678900",
+  "https://vstiago.github.io/estudante-br/#s=550e8400-e29b-41d4-a716-446655440000",
+]) {
+  assert.equal(
+    scMod.buildSafeCardPayload({ ...base, shareUrl: badUrl }).ok,
+    false,
+    `Esperado bloqueio de PII para URL: ${badUrl}`,
+  );
+}
+
+// 2. pii-guard detectPII ignores numeric floats & stringified coordinates, keeps CPF.12345678901
+const piiMod = await import(pathToFileURL(path.join(jsDir, "pii-guard.js")).href);
+assert.deepEqual(piiMod.detectPII(-23.55051990123), []);
+assert.equal(
+  piiMod.containsPiiInInput({ lat: "-23.55051990123", lng: "-46.63330800123456" }),
+  null,
+);
+assert.ok(piiMod.containsPiiValue("CPF.12345678901"));
+
+// 3. sw-runtime matchesBypassPrefix handles leading "./"
+const swCode = fs.readFileSync(path.join(jsDir, "sw-runtime.js"), "utf8");
+const listeners = {};
+const ctx = {
+  URL,
+  caches: {
+    async open() { return {}; },
+    async match() { return null; },
+    async keys() { return []; },
+  },
+  self: {
+    location: { origin: "https://app.test", href: "https://app.test/" },
+    registration: { scope: "https://app.test/" },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+    addEventListener(t, fn) { listeners[t] = fn; },
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(swCode, ctx);
+ctx.self.EcoBrSw.registerServiceWorker(ctx.self, {
+  cachePrefix: "app-teste-",
+  cacheName: "app-teste-v1",
+  bypassPathPrefixes: ["./manifest.webmanifest"],
+});
+let bypassResponded = false;
+listeners.fetch({
+  request: { method: "GET", url: "https://app.test/manifest.webmanifest" },
+  respondWith() { bypassResponded = true; },
+  waitUntil() {},
+});
+assert.equal(bypassResponded, false);
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"

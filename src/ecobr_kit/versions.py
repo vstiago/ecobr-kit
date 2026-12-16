@@ -75,56 +75,61 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
         else:
             try:
                 srv = json.loads(server_path.read_text(encoding="utf-8"))
-                if srv.get("version") != expected:
-                    errors.append(
-                        f"{config.server_json_rel}: version={srv.get('version')!r} != {expected!r}"
-                    )
-                packages = srv.get("packages")
-                if not isinstance(packages, list) or not packages:
-                    errors.append(
-                        f"{config.server_json_rel}: lista 'packages' obrigatória e não vazia."
-                    )
+                if not isinstance(srv, dict):
+                    errors.append(f"{config.server_json_rel}: objeto JSON raiz esperado.")
                 else:
-                    for idx, pkg in enumerate(packages):
-                        if not isinstance(pkg, dict) or pkg.get("version") != expected:
-                            actual_v = pkg.get("version") if isinstance(pkg, dict) else pkg
-                            errors.append(
-                                f"{config.server_json_rel}: packages[{idx}].version="
-                                f"{actual_v!r} != {expected!r}"
-                            )
-                if config.expected_mcp_name and srv.get("name") != config.expected_mcp_name:
-                    errors.append(
-                        f"{config.server_json_rel}: name={srv.get('name')!r} != "
-                        f"{config.expected_mcp_name!r}"
-                    )
-                desc = srv.get("description", "")
-                if not isinstance(desc, str) or not (1 <= len(desc) <= 100):
-                    errors.append(
-                        f"{config.server_json_rel}: description deve ter entre 1 e 100 caracteres."
-                    )
-                if "remotes" in srv:
-                    remotes = srv.get("remotes")
-                    if not isinstance(remotes, list) or not remotes:
+                    if srv.get("version") != expected:
                         errors.append(
-                            f"{config.server_json_rel}: lista 'remotes' presente "
-                            "não pode ser vazia."
+                            f"{config.server_json_rel}: version="
+                            f"{srv.get('version')!r} != {expected!r}"
+                        )
+                    packages = srv.get("packages")
+                    if not isinstance(packages, list) or not packages:
+                        errors.append(
+                            f"{config.server_json_rel}: lista 'packages' obrigatória e não vazia."
                         )
                     else:
-                        for idx, remote in enumerate(remotes):
-                            if not isinstance(remote, dict):
+                        for idx, pkg in enumerate(packages):
+                            if not isinstance(pkg, dict) or pkg.get("version") != expected:
+                                actual_v = pkg.get("version") if isinstance(pkg, dict) else pkg
                                 errors.append(
-                                    f"{config.server_json_rel}: remotes[{idx}] "
-                                    f"inválido ({remote!r})."
+                                    f"{config.server_json_rel}: packages[{idx}].version="
+                                    f"{actual_v!r} != {expected!r}"
                                 )
-                                continue
-                            url = str(remote.get("url", ""))
-                            if remote.get("type") != "streamable-http" or not url.startswith(
-                                "https://"
-                            ):
-                                errors.append(
-                                    f"{config.server_json_rel}: remotes[{idx}] "
-                                    f"inválido ({remote!r})."
-                                )
+                    if config.expected_mcp_name and srv.get("name") != config.expected_mcp_name:
+                        errors.append(
+                            f"{config.server_json_rel}: name={srv.get('name')!r} != "
+                            f"{config.expected_mcp_name!r}"
+                        )
+                    desc = srv.get("description", "")
+                    if not isinstance(desc, str) or not (1 <= len(desc) <= 100):
+                        errors.append(
+                            f"{config.server_json_rel}: description deve ter "
+                            "entre 1 e 100 caracteres."
+                        )
+                    if "remotes" in srv:
+                        remotes = srv.get("remotes")
+                        if not isinstance(remotes, list) or not remotes:
+                            errors.append(
+                                f"{config.server_json_rel}: lista 'remotes' presente "
+                                "não pode ser vazia."
+                            )
+                        else:
+                            for idx, remote in enumerate(remotes):
+                                if not isinstance(remote, dict):
+                                    errors.append(
+                                        f"{config.server_json_rel}: remotes[{idx}] "
+                                        f"inválido ({remote!r})."
+                                    )
+                                    continue
+                                url = str(remote.get("url", ""))
+                                if remote.get("type") != "streamable-http" or not url.startswith(
+                                    "https://"
+                                ):
+                                    errors.append(
+                                        f"{config.server_json_rel}: remotes[{idx}] "
+                                        f"inválido ({remote!r})."
+                                    )
             except json.JSONDecodeError as exc:
                 errors.append(f"{config.server_json_rel}: JSON inválido ({exc}).")
 
@@ -135,17 +140,23 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
         else:
             try:
                 glama = json.loads(glama_path.read_text(encoding="utf-8"))
-                expected_schema = "https://glama.ai/mcp/schemas/server.json"
-                if glama.get("$schema") != expected_schema:
-                    errors.append(
-                        f"{config.glama_json_rel}: '$schema' deve ser {expected_schema!r}."
-                    )
-                maintainers = glama.get("maintainers", [])
-                if config.expected_maintainer and config.expected_maintainer not in maintainers:
-                    errors.append(
-                        f"{config.glama_json_rel}: '{config.expected_maintainer}' "
-                        "ausente em maintainers."
-                    )
+                if not isinstance(glama, dict):
+                    errors.append(f"{config.glama_json_rel}: objeto JSON raiz esperado.")
+                else:
+                    expected_schema = "https://glama.ai/mcp/schemas/server.json"
+                    if glama.get("$schema") != expected_schema:
+                        errors.append(
+                            f"{config.glama_json_rel}: '$schema' deve ser {expected_schema!r}."
+                        )
+                    maintainers = glama.get("maintainers", [])
+                    if config.expected_maintainer and (
+                        not isinstance(maintainers, list)
+                        or config.expected_maintainer not in maintainers
+                    ):
+                        errors.append(
+                            f"{config.glama_json_rel}: '{config.expected_maintainer}' "
+                            "ausente em maintainers."
+                        )
             except json.JSONDecodeError as exc:
                 errors.append(f"{config.glama_json_rel}: JSON inválido ({exc}).")
 

@@ -104,7 +104,8 @@
 
     function matchesBypassPrefix(pathname, prefix) {
       if (!prefix) return false;
-      var norm = prefix.startsWith("/") ? prefix : "/" + prefix;
+      var cleaned = String(prefix).replace(/^\.\//, "");
+      var norm = cleaned.startsWith("/") ? cleaned : "/" + cleaned;
       if (norm.endsWith("/")) {
         return pathname.includes(norm);
       }
