@@ -16,10 +16,10 @@ Adicione ao `pyproject.toml` do repositório consumidor (fixando uma tag SemVer)
 ```toml
 [dependency-groups]
 web = [
-  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.3",
+  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.4",
 ]
 dev = [
-  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.3",
+  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.4",
 ]
 ```
 

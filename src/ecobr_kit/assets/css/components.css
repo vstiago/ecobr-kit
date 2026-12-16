@@ -8,9 +8,9 @@
 }
 
 .eco-microbar-inner {
-  max-width: 1120px;
+  max-width: var(--eco-container-max, 1120px);
   margin: 0 auto;
-  padding: 0.35rem 1.25rem;
+  padding: 0.35rem var(--eco-container-pad, 1.25rem);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -323,10 +323,96 @@ dialog.eco-cmd-dialog::backdrop {
   color: var(--ink-secondary);
 }
 
+/* Standardized portal container & footer directory (mei-br reference layout) */
+.eco-wrap {
+  max-width: var(--eco-container-max, 1120px);
+  margin: 0 auto;
+  padding-inline: var(--eco-container-pad, 1.25rem);
+}
+
+.eco-footer {
+  border-top: 1px solid var(--border-hairline);
+  padding: 1.4rem 0 2.2rem;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.eco-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  margin-top: 0.55rem;
+}
+
+.eco-footer-links a {
+  color: var(--civic-green);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.eco-footer-links a:hover,
+.eco-footer-links a:focus-visible {
+  text-decoration: underline;
+}
+
+.tool-directory {
+  margin-bottom: 1.1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.tool-directory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 1rem 1.25rem;
+}
+
+.tool-directory-group h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ink-muted);
+}
+
+.tool-directory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.24rem;
+}
+
+.tool-directory-list a {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+
+.tool-directory-list a:hover,
+.tool-directory-list a:focus-visible {
+  color: var(--civic-green);
+  text-decoration: underline;
+}
+
+@media (max-width: 820px) {
+  .tool-directory-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .tool-directory-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media print {
   .no-print,
   dialog.eco-dialog,
-  dialog.eco-cmd-dialog {
+  dialog.eco-cmd-dialog,
+  .eco-footer {
     display: none !important;
   }
 }
