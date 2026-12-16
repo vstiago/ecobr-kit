@@ -53,10 +53,15 @@
               precacheUrls.map(function (assetUrl) {
                 var req = new Request(assetUrl, { cache: "reload" });
                 return fetch(req).then(function (resp) {
-                  if (resp && resp.ok) {
-                    return cache.put(assetUrl, resp);
+                  if (!resp || !resp.ok) {
+                    throw new Error(
+                      "EcoBrSw: falha no precache (" +
+                        (resp ? resp.status : "rede") +
+                        ") para " +
+                        assetUrl,
+                    );
                   }
-                  return undefined;
+                  return cache.put(assetUrl, resp);
                 });
               }),
             );
@@ -97,21 +102,50 @@
       return null;
     }
 
+    function matchesBypassPrefix(pathname, prefix) {
+      if (!prefix) return false;
+      if (prefix.endsWith("/")) {
+        return pathname.includes(prefix);
+      }
+      return (
+        pathname === prefix ||
+        pathname.endsWith(prefix) ||
+        pathname.includes(prefix + "/")
+      );
+    }
+
+    function persistCachePut(event, targetCacheName, cacheKey, respClone) {
+      var putPromise = caches
+        .open(targetCacheName)
+        .then(function (cache) {
+          return cache.put(cacheKey, respClone);
+        })
+        .catch(function () {});
+      if (event && typeof event.waitUntil === "function") {
+        event.waitUntil(putPromise);
+      }
+    }
+
     function offlineNavigationFallback(url) {
       if (offlineRedirectSingleSlug) {
-        var scopePath = new URL(swScope.registration.scope).pathname;
+        var scopeUrl = swScope.registration.scope;
+        var scopePath = new URL(scopeUrl).pathname;
         var relPath = url.pathname.startsWith(scopePath)
           ? url.pathname.slice(scopePath.length)
           : url.pathname.replace(/^\/+/, "");
+        relPath = relPath.replace(/\/?index\.html$/i, "");
         var segs = relPath.split("/").filter(Boolean);
         if (segs.length === 1 && !segs[0].includes(".")) {
-          var target = scopePath + "#" + segs[0];
-          return Promise.resolve(Response.redirect(target, 302));
+          var targetUrl = new URL("./#" + segs[0], scopeUrl).href;
+          return Promise.resolve(Response.redirect(targetUrl, 302));
         }
       }
       return caches.open(cacheName).then(function (cache) {
         return cache.match("./index.html", { ignoreSearch: true }).then(function (hit) {
-          return hit || cache.match("./", { ignoreSearch: true }) || Response.error();
+          if (hit) return hit;
+          return cache.match("./", { ignoreSearch: true }).then(function (rootHit) {
+            return rootHit || Response.error();
+          });
         });
       });
     }
@@ -124,7 +158,7 @@
       if (url.origin !== swScope.location.origin) return;
 
       for (var i = 0; i < bypassPathPrefixes.length; i += 1) {
-        if (url.pathname.includes(bypassPathPrefixes[i])) return;
+        if (matchesBypassPrefix(url.pathname, bypassPathPrefixes[i])) return;
       }
 
       var targetCache = matchRuntimeCache(url.pathname) || cacheName;
@@ -138,10 +172,7 @@
           fetch(request, { cache: "no-cache" })
             .then(function (networkResp) {
               if (networkResp && networkResp.ok) {
-                var clone = networkResp.clone();
-                caches.open(targetCache).then(function (cache) {
-                  return cache.put(canonicalKey, clone);
-                });
+                persistCachePut(event, targetCache, canonicalKey, networkResp.clone());
               }
               return networkResp;
             })
@@ -169,7 +200,11 @@
             var fetchPromise = fetch(request)
               .then(function (networkResp) {
                 if (networkResp && networkResp.ok) {
-                  cache.put(canonicalKey, networkResp.clone());
+                  var clone = networkResp.clone();
+                  var putPromise = cache.put(canonicalKey, clone).catch(function () {});
+                  if (typeof event.waitUntil === "function") {
+                    event.waitUntil(putPromise);
+                  }
                 }
                 return networkResp;
               })

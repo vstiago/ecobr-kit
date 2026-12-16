@@ -47,7 +47,14 @@ export function wrapSafeToolExecute(
 
 export function registerWebMcpToolsBatch(
   tools,
-  { modelContext = null, returnEnvelope = false, piiOptions = {}, throwOnPii = true, signal = null } = {},
+  {
+    modelContext = null,
+    returnEnvelope = false,
+    piiOptions = {},
+    throwOnPii = true,
+    signal = null,
+    wrapExecute = true,
+  } = {},
 ) {
   const mc = modelContext || getModelContext();
   if (!mc) {
@@ -62,11 +69,52 @@ export function registerWebMcpToolsBatch(
       description: spec.description || "",
       inputSchema: spec.inputSchema || { type: "object", properties: {} },
       annotations: spec.annotations || DEFAULT_READONLY_ANNOTATIONS,
-      execute: wrapSafeToolExecute(spec.execute, { returnEnvelope, piiOptions, throwOnPii }),
+      execute: wrapExecute
+        ? wrapSafeToolExecute(spec.execute, { returnEnvelope, piiOptions, throwOnPii })
+        : spec.execute,
     };
     try {
       const regOpts = signal ? { signal } : undefined;
       mc.registerTool(descriptor, regOpts);
+      registeredCount += 1;
+    } catch (err) {
+      errors.push({ name: spec.name, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return { supported: true, registeredCount, errors };
+}
+
+export async function registerWebMcpToolsBatchAsync(
+  tools,
+  {
+    modelContext = null,
+    returnEnvelope = false,
+    piiOptions = {},
+    throwOnPii = true,
+    signal = null,
+    wrapExecute = true,
+  } = {},
+) {
+  const mc = modelContext || getModelContext();
+  if (!mc) {
+    return { supported: false, registeredCount: 0, errors: [] };
+  }
+  let registeredCount = 0;
+  const errors = [];
+  for (const spec of Array.isArray(tools) ? tools : []) {
+    if (!spec?.name || typeof spec.execute !== "function") continue;
+    const descriptor = {
+      name: spec.name,
+      description: spec.description || "",
+      inputSchema: spec.inputSchema || { type: "object", properties: {} },
+      annotations: spec.annotations || DEFAULT_READONLY_ANNOTATIONS,
+      execute: wrapExecute
+        ? wrapSafeToolExecute(spec.execute, { returnEnvelope, piiOptions, throwOnPii })
+        : spec.execute,
+    };
+    try {
+      const regOpts = signal ? { signal } : undefined;
+      await Promise.resolve(mc.registerTool(descriptor, regOpts));
       registeredCount += 1;
     } catch (err) {
       errors.push({ name: spec.name, error: err instanceof Error ? err.message : String(err) });

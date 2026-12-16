@@ -344,6 +344,268 @@ const webmcpMod = await import(path.join(jsDir, "webmcp-core.js"));
   listeners.activate({ waitUntil(p) { waitPromise = p; } });
   await waitPromise;
   assert.deepEqual(deleted, ["mei-br-v0.10.0"]);
+
+  // v0.1.1 sw-runtime.js regression assertions:
+  // Register with explicit bypassPathPrefixes and missing-cache handler for test
+  const listeners2 = {};
+  const swScope2 = {
+    location: { origin: "https://vstiago.github.io" },
+    registration: { scope: "https://vstiago.github.io/estudante-br/" },
+    addEventListener(ev, fn) { listeners2[ev] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  const swSandbox2 = {
+    self: swScope2,
+    URL,
+    Request: class Request { constructor(u) { this.url = String(u); } },
+    Response: { redirect: (u, s) => ({ u, s }), error: () => ({ error: true }) },
+    caches: {
+      open: async () => ({ put: async () => {}, match: async () => null }),
+      keys: async () => [],
+      delete: async () => true,
+    },
+    fetch: async (req) => {
+      if (req && String(req.url || "").includes("broken.js")) return { ok: false, status: 404 };
+      return Promise.reject(new Error("offline"));
+    },
+  };
+  vm.runInNewContext(swCode, swSandbox2);
+  swScope2.EcoBrSw.registerServiceWorker(swScope2, {
+    cachePrefix: "estudante-br-",
+    cacheName: "estudante-br-v0.7.1",
+    precacheUrls: ["https://vstiago.github.io/estudante-br/broken.js"],
+    bypassPathPrefixes: ["/api/", "/mcp"],
+    offlineRedirectSingleSlug: true,
+  });
+  let installPromise = null;
+  listeners2.install({ waitUntil(p) { installPromise = p; } });
+  await assert.rejects(installPromise, /falha no precache/);
+
+  let navPromise = null;
+  listeners2.fetch({
+    request: {
+      method: "GET",
+      mode: "navigate",
+      url: "https://vstiago.github.io/estudante-br/sisu/index.html",
+    },
+    waitUntil() {},
+    respondWith(p) { navPromise = p; },
+  });
+  const redirectResp = await navPromise;
+  assert.equal(redirectResp.u, "https://vstiago.github.io/estudante-br/#sisu");
+  assert.equal(redirectResp.s, 302);
+
+  let missPromise = null;
+  listeners2.fetch({
+    request: {
+      method: "GET",
+      mode: "navigate",
+      url: "https://vstiago.github.io/estudante-br/a/b/c",
+    },
+    waitUntil() {},
+    respondWith(p) { missPromise = p; },
+  });
+  const errResp = await missPromise;
+  assert.equal(errResp.error, true);
+
+  let mcpSkip = true;
+  listeners2.fetch({
+    request: { method: "GET", mode: "cors", url: "https://vstiago.github.io/mcpe/ok.json" },
+    waitUntil() {},
+    respondWith(p) { mcpSkip = false; Promise.resolve(p).catch(() => {}); },
+  });
+  assert.equal(mcpSkip, false);
+
+  let exactMcpHandled = false;
+  listeners2.fetch({
+    request: { method: "GET", mode: "cors", url: "https://vstiago.github.io/estudante-br/mcp" },
+    waitUntil() {},
+    respondWith() { exactMcpHandled = true; },
+  });
+  assert.equal(exactMcpHandled, false);
+}
+
+// 9. v0.1.1 regressions: prefs, eco-shell, pii-guard, share-card, compare, state, webmcp
+{
+  // prefs: font reset button active when default ('md') and dark-OS cycle flips to light first
+  const storeData = new Map();
+  const root = { dataset: {}, setAttribute() {}, removeAttribute() {} };
+  const resetAttrs = {};
+  const resetCls = new Set();
+  const resetBtn = {
+    classList: {
+      toggle(c, f) { if (f) resetCls.add(c); else resetCls.delete(c); },
+      contains(c) { return resetCls.has(c); },
+    },
+    setAttribute(k, v) { resetAttrs[k] = String(v); },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const winDark = {
+    localStorage: {
+      getItem: (k) => storeData.get(k) ?? null,
+      setItem: (k, v) => storeData.set(k, String(v)),
+      removeItem: (k) => storeData.delete(k),
+    },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    CustomEvent: class CustomEvent {},
+  };
+  const pCtrl = prefs.initEcoPrefs({
+    cycle: "tri",
+    fontResetBtn: resetBtn,
+    win: winDark,
+    doc: { documentElement: root },
+  });
+  assert.equal(resetCls.has("is-active"), true);
+  assert.equal(resetAttrs["aria-pressed"], "true");
+  pCtrl.stepFontScale(1);
+  assert.equal(resetCls.has("is-active"), false);
+  assert.equal(resetAttrs["aria-pressed"], "false");
+  pCtrl.cycleTheme();
+  assert.equal(pCtrl.getThemeMode(), "light");
+  pCtrl.destroy();
+
+  // eco-shell: Ctrl+K closes open dialog, ARIA combobox/option without button, scrollIntoView
+  let scrollCalled = 0;
+  const keyListeners = [];
+  function makeSpyEl(tag) {
+    const attrs = {};
+    const ls = {};
+    const cls = new Set();
+    return {
+      tagName: tag.toUpperCase(),
+      id: "",
+      children: [],
+      className: "",
+      textContent: "",
+      open: false,
+      value: "",
+      classList: {
+        add(c) { cls.add(c); },
+        toggle(c, f) { if (f) cls.add(c); else cls.delete(c); },
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      removeAttribute(k) { delete attrs[k]; },
+      appendChild(ch) { this.children.push(ch); },
+      addEventListener(ev, fn) { (ls[ev] = ls[ev] || []).push(fn); },
+      removeEventListener() {},
+      dispatch(ev, o) { (ls[ev] || []).forEach((fn) => fn(o || {})); },
+      scrollIntoView() { scrollCalled += 1; },
+      focus() {},
+      remove() {},
+    };
+  }
+  const spyDoc = {
+    body: makeSpyEl("body"),
+    activeElement: null,
+    createElement: (t) => makeSpyEl(t),
+    addEventListener(ev, fn) { if (ev === "keydown") keyListeners.push(fn); },
+    removeEventListener() {},
+  };
+  const pal2 = shell.createCommandPalette({
+    items: [
+      { id: "a", title: "Item A" },
+      { id: "b", title: "Item B" },
+    ],
+    doc: spyDoc,
+    win: {},
+  });
+  pal2.open();
+  const dlg = spyDoc.body.children[0];
+  const inp = dlg.children[0].children[0];
+  const ul = dlg.children[1];
+  assert.equal(inp.getAttribute("role"), "combobox");
+  assert.equal(inp.getAttribute("aria-expanded"), "true");
+  assert.equal(ul.children[0].tagName, "LI");
+  assert.equal(ul.children[0].getAttribute("role"), "option");
+  inp.dispatch("keydown", { key: "ArrowDown", preventDefault() {} });
+  assert.equal(scrollCalled, 1);
+  assert.equal(pal2.getActiveIndex(), 1);
+  keyListeners.forEach((fn) => fn({ ctrlKey: true, key: "k", target: inp, preventDefault() {} }));
+  assert.equal(dlg.open, false);
+  assert.equal(inp.getAttribute("aria-expanded"), "false");
+  pal2.destroy();
+
+  // pii-guard: numbers, BigInt, UUIDv7, ciptea, extraForbiddenKeys casing, allowedKeys value scan
+  assert.ok(pii.containsPiiInInput({ v: 12345678901 }));
+  assert.ok(pii.containsPiiInInput({ v: 12345678901n }));
+  assert.ok(pii.containsPiiInInput({ chave: "018f4b2c-1234-7000-8000-123456789abc" }));
+  assert.ok(pii.containsPiiInInput({ ciptea: "9988" }));
+  assert.ok(pii.containsPiiInInput({ foo: "1" }, new Set(), { extraForbiddenKeys: ["FOO"] }));
+  assert.equal(
+    pii.containsPiiInInput({ texto_rascunho: "Redação limpa sobre educação." }, new Set(), {
+      allowedKeys: ["texto_rascunho"],
+    }),
+    null,
+  );
+  assert.ok(
+    pii.containsPiiInInput({ texto_rascunho: "Meu CPF é 123.456.789-00." }, new Set(), {
+      allowedKeys: ["texto_rascunho"],
+    }),
+  );
+
+  // share-card: opaque #s= payload allowed, competencia PII blocked, canvas error handled
+  const validShare = card.buildSafeCardPayload({
+    siteId: "direitos",
+    title: "Bolsa Família",
+    shareUrl: "https://vstiago.github.io/direitos-br/#bolsa-familia&s=abc12345-678xyz",
+  });
+  assert.equal(validShare.ok, true);
+  const blockedComp = card.buildSafeCardPayload({
+    siteId: "direitos",
+    title: "Bolsa Família",
+    competencia: "123.456.789-00",
+  });
+  assert.equal(blockedComp.ok, false);
+
+  // compare-core: mismatched kinds skipped & scroll wrapper present
+  const mA = compareMod.createScenarioSnapshot({
+    id: "A",
+    metrics: [{ key: "k", label: "K", value: "100.00", kind: "money" }],
+  });
+  const mB = compareMod.createScenarioSnapshot({
+    id: "B",
+    metrics: [{ key: "k", label: "K", value: "50", kind: "int" }],
+  });
+  assert.equal(compareMod.compareScenarios(mA, mB).rows.length, 0);
+
+  // shared-state-core: money min/max enforcement
+  const memM = new Map();
+  const sMoney = sharedStoreMod.createSharedStateStore({
+    storageKey: "test_money_bounds",
+    storage: {
+      getItem: (k) => memM.get(k) ?? null,
+      setItem: (k, v) => memM.set(k, v),
+      removeItem: (k) => memM.delete(k),
+    },
+    fieldLinks: {
+      faturamento: { label: "Faturamento", type: "money", controls: ["a-fat", "b-fat"] },
+    },
+  });
+  sMoney.capture("a-fat", "0");
+  const numInput = { id: "b-fat", type: "number", min: "1", max: "400000", value: "100" };
+  sMoney.applyToDocument({ getElementById: (id) => (id === "b-fat" ? numInput : null) });
+  assert.equal(numInput.value, "100");
+
+  // webmcp-core: wrapExecute: false + async registerTool await
+  const regAsync = [];
+  const asyncMc = {
+    async registerTool(desc) {
+      await Promise.resolve();
+      regAsync.push(desc.name);
+    },
+  };
+  const asyncRes = await webmcpMod.registerWebMcpToolsBatchAsync(
+    [{ name: "direct_tool", execute: () => ({ ok: true, resultado: 7 }) }],
+    { modelContext: asyncMc, wrapExecute: false },
+  );
+  assert.equal(asyncRes.registeredCount, 1);
+  assert.deepEqual(regAsync, ["direct_tool"]);
 }
 """
     proc = subprocess.run(

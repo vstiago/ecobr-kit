@@ -53,6 +53,8 @@ export function compareScenarios(scenarioA, scenarioB) {
     if (!rawB) continue;
 
     const kind = rawA.kind || "money";
+    const kindB = rawB.kind || "money";
+    if (kind !== kindB) continue;
     const cA = toMetricCents(rawA);
     const cB = toMetricCents(rawB);
     const delta = cB - cA;
@@ -120,6 +122,9 @@ export function renderCompareTable(
   head.appendChild(h3);
   card.appendChild(head);
 
+  const scrollWrap = d.createElement("div");
+  scrollWrap.className = "eco-compare-scroll";
+
   const table = d.createElement("table");
   table.className = "eco-compare-table";
 
@@ -163,7 +168,8 @@ export function renderCompareTable(
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
-  card.appendChild(table);
+  scrollWrap.appendChild(table);
+  card.appendChild(scrollWrap);
   hostEl.appendChild(card);
   return card;
 }

@@ -118,10 +118,14 @@ export function createSharedStateStore({
       el.value = strVal;
       return true;
     }
-    if (el.type === "number" && spec.type === "int") {
+    if (el.type === "number" && (spec.type === "int" || spec.type === "money")) {
       const num = Number(strVal);
-      if (el.min && num < Number(el.min)) return false;
-      if (el.max && num > Number(el.max)) return false;
+      if (el.min !== undefined && el.min !== "" && Number.isFinite(num) && num < Number(el.min)) {
+        return false;
+      }
+      if (el.max !== undefined && el.max !== "" && Number.isFinite(num) && num > Number(el.max)) {
+        return false;
+      }
     }
     if (el.value === strVal) return false;
     el.value = strVal;

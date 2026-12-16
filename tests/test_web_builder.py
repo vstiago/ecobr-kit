@@ -142,3 +142,42 @@ def test_sitemap_and_404_generation(tmp_path: Path) -> None:
         )
     )
     assert issues == []
+
+
+def test_web_builder_v011_edge_cases() -> None:
+    # 1. set_element_hidden must not corrupt class/title containing 'hidden'
+    tricky = '<section id="x" class="card hidden" title="is hidden here" hidden><p>Oi</p></section>'
+    shown = set_element_hidden(tricky, "x", hidden=False)
+    assert shown == '<section id="x" class="card hidden" title="is hidden here"><p>Oi</p></section>'
+    hidden_again = set_element_hidden(shown, "x", hidden=True)
+    assert 'class="card hidden"' in hidden_again
+    assert 'title="is hidden here"' in hidden_again
+    assert hidden_again.endswith(" hidden><p>Oi</p></section>")
+
+    # 2. find_element_span on unclosed optional-end-tag child keeps parent closing tag intact
+    unclosed = '<div id="outer"><p id="target">Hello<p>World</div>'
+    span = find_element_span(unclosed, element_id="target")
+    assert span is not None
+    assert unclosed[span.start_offset : span.end_offset] == '<p id="target">Hello<p>World'
+    assert remove_elements_by_id(unclosed, ["target"]) == '<div id="outer"></div>'
+
+    # 3. minify_css preserves descendant :not and strings
+    css_in = '.panel :not(.hidden) { content: "a: b, c;"; margin: 0px 4px; }\n'
+    css_out = minify_css(css_in)
+    assert css_out == '.panel :not(.hidden){content:"a: b, c;";margin:0px 4px}'
+
+    # 4. minify_html preserves inline element spacing and compacts JSON-LD
+    html_in = (
+        '<script type="application/ld+json">\n  { "name": "Teste", "items": [1, 2] }\n</script>\n'
+        '<p><strong>Aviso:</strong> <span>Texto</span> e <a href="/">Link A</a> '
+        '<a href="/b">Link B</a></p>\n'
+        "<div>\n  <section><p>Bloco</p></section>\n</div>"
+    )
+    html_out = minify_html(html_in)
+    assert '{"name":"Teste","items":[1,2]}' in html_out
+    assert "<strong>Aviso:</strong> <span>Texto</span>" in html_out
+    assert '<a href="/">Link A</a> <a href="/b">Link B</a>' in html_out
+    assert "<div><section><p>Bloco</p></section></div>" in html_out
+
+    # 5. check_balanced_tags detects prematurely closed tags even when net count is zero
+    assert check_balanced_tags("</div><div>") != []

@@ -92,6 +92,7 @@ export function createCommandPalette({
   let filtered = [...allItems];
   let activeIndex = 0;
   let lastTriggerEl = null;
+  const listId = `eco-cmd-list-${Math.random().toString(36).slice(2, 8)}`;
 
   const dialog = d.createElement("dialog");
   dialog.className = "eco-cmd-dialog no-print";
@@ -104,6 +105,10 @@ export function createCommandPalette({
   input.type = "search";
   input.className = "eco-cmd-search";
   input.placeholder = placeholder;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", listId);
+  input.setAttribute("aria-expanded", "false");
   input.setAttribute("aria-label", placeholder);
   input.setAttribute("autocomplete", "off");
 
@@ -115,6 +120,7 @@ export function createCommandPalette({
   header.appendChild(escHint);
 
   const list = d.createElement("ul");
+  list.id = listId;
   list.className = "eco-cmd-list";
   list.setAttribute("role", "listbox");
 
@@ -141,9 +147,10 @@ export function createCommandPalette({
     return score;
   };
 
-  const renderList = () => {
+  const renderList = ({ scrollToActive = false } = {}) => {
     list.innerHTML = "";
     if (filtered.length === 0) {
+      input.removeAttribute?.("aria-activedescendant");
       const emptyLi = d.createElement("li");
       emptyLi.className = "eco-cmd-empty";
       emptyLi.textContent = emptyMessage;
@@ -155,35 +162,43 @@ export function createCommandPalette({
       activeIndex = 0;
     }
 
+    let activeEl = null;
     filtered.forEach((item, index) => {
+      const optId = `${listId}-opt-${index}`;
+      const isSelected = index === activeIndex;
       const li = d.createElement("li");
+      li.id = optId;
+      li.className = isSelected ? "eco-cmd-item is-active" : "eco-cmd-item";
       li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", String(index === activeIndex));
-
-      const btn = d.createElement("button");
-      btn.type = "button";
-      btn.className = index === activeIndex ? "eco-cmd-item is-active" : "eco-cmd-item";
+      li.setAttribute("aria-selected", String(isSelected));
 
       const titleSpan = d.createElement("span");
       titleSpan.className = "eco-cmd-title";
       titleSpan.textContent = item.title || item.id || "";
-      btn.appendChild(titleSpan);
+      li.appendChild(titleSpan);
 
       const metaText = [item.category, item.site].filter(Boolean).join(" · ");
       if (metaText) {
         const metaSpan = d.createElement("span");
         metaSpan.className = "eco-cmd-meta";
         metaSpan.textContent = metaText;
-        btn.appendChild(metaSpan);
+        li.appendChild(metaSpan);
       }
 
-      btn.addEventListener("click", () => {
+      li.addEventListener("click", () => {
         chooseItem(item);
       });
 
-      li.appendChild(btn);
+      if (isSelected) {
+        activeEl = li;
+        input.setAttribute("aria-activedescendant", optId);
+      }
       list.appendChild(li);
     });
+
+    if (scrollToActive && activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
   };
 
   const applyQuery = (rawQuery) => {
@@ -202,20 +217,22 @@ export function createCommandPalette({
     renderList();
   };
 
-  const close = () => {
+  const close = ({ restoreFocus = true } = {}) => {
     if (typeof dialog.close === "function" && dialog.open) {
       dialog.close();
     } else {
       dialog.open = false;
       dialog.removeAttribute?.("open");
     }
-    if (lastTriggerEl && typeof lastTriggerEl.focus === "function") {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute?.("aria-activedescendant");
+    if (restoreFocus && lastTriggerEl && typeof lastTriggerEl.focus === "function") {
       lastTriggerEl.focus();
     }
   };
 
   const chooseItem = (item) => {
-    close();
+    close({ restoreFocus: false });
     if (typeof onSelect === "function") {
       onSelect(item);
     } else if (item?.url && w?.location) {
@@ -233,6 +250,7 @@ export function createCommandPalette({
       dialog.open = true;
       dialog.setAttribute?.("open", "");
     }
+    input.setAttribute("aria-expanded", "true");
     input.focus?.();
   };
 
@@ -245,13 +263,13 @@ export function createCommandPalette({
       ev.preventDefault?.();
       if (filtered.length > 0) {
         activeIndex = (activeIndex + 1) % filtered.length;
-        renderList();
+        renderList({ scrollToActive: true });
       }
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault?.();
       if (filtered.length > 0) {
         activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
-        renderList();
+        renderList({ scrollToActive: true });
       }
     } else if (ev.key === "Enter") {
       if (filtered[activeIndex]) {
@@ -260,14 +278,19 @@ export function createCommandPalette({
       }
     } else if (ev.key === "Escape") {
       ev.preventDefault?.();
-      close();
+      close({ restoreFocus: true });
     }
   };
 
   const onDialogClick = (ev) => {
     if (ev.target === dialog) {
-      close();
+      close({ restoreFocus: true });
     }
+  };
+
+  const onDialogCancel = (ev) => {
+    ev.preventDefault?.();
+    close({ restoreFocus: true });
   };
 
   const onTriggerClick = () => {
@@ -277,23 +300,25 @@ export function createCommandPalette({
   const onGlobalKeydown = (ev) => {
     if (!shortcut) return;
     if ((ev.ctrlKey || ev.metaKey) && String(ev.key || "").toLowerCase() === "k") {
+      if (dialog.open) {
+        ev.preventDefault?.();
+        close({ restoreFocus: true });
+        return;
+      }
       const target = ev.target;
       const tag = String(target?.tagName || "").toUpperCase();
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
         return;
       }
       ev.preventDefault?.();
-      if (dialog.open) {
-        close();
-      } else {
-        open();
-      }
+      open();
     }
   };
 
   input.addEventListener("input", onInput);
   input.addEventListener("keydown", onInputKeydown);
   dialog.addEventListener("click", onDialogClick);
+  dialog.addEventListener("cancel", onDialogCancel);
   triggerEl?.addEventListener("click", onTriggerClick);
   d.addEventListener?.("keydown", onGlobalKeydown);
 
@@ -310,6 +335,7 @@ export function createCommandPalette({
       input.removeEventListener?.("input", onInput);
       input.removeEventListener?.("keydown", onInputKeydown);
       dialog.removeEventListener?.("click", onDialogClick);
+      dialog.removeEventListener?.("cancel", onDialogCancel);
       triggerEl?.removeEventListener?.("click", onTriggerClick);
       d.removeEventListener?.("keydown", onGlobalKeydown);
       dialog.remove?.();

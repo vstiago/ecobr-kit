@@ -215,6 +215,7 @@ dialog.eco-cmd-dialog::backdrop {
 }
 
 .eco-cmd-item {
+  box-sizing: border-box;
   width: 100%;
   display: flex;
   align-items: center;
@@ -263,6 +264,12 @@ dialog.eco-cmd-dialog::backdrop {
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: var(--shadow-sheet);
+}
+
+.eco-compare-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
 }
 
 .eco-compare-head {

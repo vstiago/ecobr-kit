@@ -158,8 +158,9 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                 )
 
         if file_path.suffix.lower() in _TEXT_UI_SUFFIXES:
+            lowered_text = text.lower()
             for term in config.forbidden_ui_terms:
-                if term in text:
+                if term.lower() in lowered_text:
                     issues.append(
                         AuditIssue(
                             level="error",
@@ -232,14 +233,17 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                         )
                     )
                 for icon in manifest.get("icons", []):
-                    src = str(icon.get("src", "")).lstrip("./")
-                    if src and not (web_dir / src).is_file():
+                    raw_src = str(icon.get("src", "")).strip()
+                    if not raw_src:
+                        continue
+                    rel_icon = raw_src.removeprefix("./").removeprefix("/")
+                    if ".." in rel_icon.split("/") or not (web_dir / rel_icon).is_file():
                         issues.append(
                             AuditIssue(
                                 level="error",
                                 code="manifest-missing-icon",
                                 path="manifest.webmanifest",
-                                message=f"Ícone listado no manifesto não existe: {src}.",
+                                message=f"Ícone listado no manifesto não existe: {rel_icon}.",
                             )
                         )
             except json.JSONDecodeError as exc:
@@ -300,9 +304,9 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                 if raw_url in {"./", "."}:
                     normalized_precache.add("index.html")
                     continue
-                rel_asset = raw_url.lstrip("./")
+                rel_asset = raw_url.removeprefix("./").removeprefix("/")
                 normalized_precache.add(rel_asset)
-                if not (web_dir / rel_asset).is_file():
+                if ".." in rel_asset.split("/") or not (web_dir / rel_asset).is_file():
                     issues.append(
                         AuditIssue(
                             level="error",

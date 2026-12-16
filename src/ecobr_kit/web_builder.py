@@ -5,6 +5,7 @@ minificação segura de HTML/CSS, geração de ``sitemap.xml`` e página ``404.h
 from __future__ import annotations
 
 import html as html_stdlib
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -158,16 +159,116 @@ class _ElementSpanFinder(HTMLParser):
             if self.stack[idx].tag == tag_lower:
                 popped = self.stack[idx:]
                 del self.stack[idx:]
-                frame = popped[0]
-                if frame.element_id is not None:
-                    self.found = ElementSpan(
-                        tag=frame.tag,
-                        element_id=frame.element_id,
-                        start_offset=frame.start_offset,
-                        start_tag_end=frame.start_tag_end,
-                        inner_end=end_tag_start,
-                        end_offset=end_tag_end,
+                for pos, frame in enumerate(popped):
+                    if frame.element_id is not None:
+                        self.found = ElementSpan(
+                            tag=frame.tag,
+                            element_id=frame.element_id,
+                            start_offset=frame.start_offset,
+                            start_tag_end=frame.start_tag_end,
+                            inner_end=end_tag_start,
+                            end_offset=end_tag_end if pos == 0 else end_tag_start,
+                        )
+                        return
+                return
+
+
+class _MultiElementSpanFinder(HTMLParser):
+    def __init__(
+        self,
+        text: str,
+        *,
+        target_ids: frozenset[str],
+        target_tag: str | None = None,
+    ) -> None:
+        super().__init__(convert_charrefs=False)
+        self.text = text
+        self.line_index = _LineIndex(text)
+        self.target_ids = target_ids
+        self.target_tag = target_tag.lower() if target_tag else None
+        self.stack: list[_OpenFrame] = []
+        self.spans: list[ElementSpan] = []
+
+    def _matches(self, tag_lower: str, elem_id: str | None) -> bool:
+        if elem_id is None or elem_id not in self.target_ids:
+            return False
+        return self.target_tag is None or self.target_tag == tag_lower
+
+    def _inside_active_target(self) -> bool:
+        return any(frame.element_id is not None for frame in self.stack)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        lineno, col = self.getpos()
+        start_offset = self.line_index.offset(lineno, col)
+        tag_end = _scan_tag_end(self.text, start_offset)
+        elem_id = next((val for key, val in attrs if key.lower() == "id"), None)
+        matched = not self._inside_active_target() and self._matches(tag_lower, elem_id)
+
+        if tag_lower in VOID_HTML_ELEMENTS:
+            if matched and elem_id is not None:
+                self.spans.append(
+                    ElementSpan(
+                        tag=tag_lower,
+                        element_id=elem_id,
+                        start_offset=start_offset,
+                        start_tag_end=tag_end,
+                        inner_end=tag_end,
+                        end_offset=tag_end,
                     )
+                )
+            return
+
+        self.stack.append(
+            _OpenFrame(
+                tag=tag_lower,
+                element_id=elem_id if matched else None,
+                start_offset=start_offset,
+                start_tag_end=tag_end,
+            )
+        )
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        lineno, col = self.getpos()
+        start_offset = self.line_index.offset(lineno, col)
+        tag_end = _scan_tag_end(self.text, start_offset)
+        elem_id = next((val for key, val in attrs if key.lower() == "id"), None)
+        if not self._inside_active_target() and self._matches(tag_lower, elem_id):
+            assert elem_id is not None
+            self.spans.append(
+                ElementSpan(
+                    tag=tag_lower,
+                    element_id=elem_id,
+                    start_offset=start_offset,
+                    start_tag_end=tag_end,
+                    inner_end=tag_end,
+                    end_offset=tag_end,
+                )
+            )
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_lower = tag.lower()
+        lineno, col = self.getpos()
+        end_tag_start = self.line_index.offset(lineno, col)
+        end_tag_end = _scan_tag_end(self.text, end_tag_start)
+
+        for idx in range(len(self.stack) - 1, -1, -1):
+            if self.stack[idx].tag == tag_lower:
+                popped = self.stack[idx:]
+                del self.stack[idx:]
+                for pos, frame in enumerate(popped):
+                    if frame.element_id is not None:
+                        self.spans.append(
+                            ElementSpan(
+                                tag=frame.tag,
+                                element_id=frame.element_id,
+                                start_offset=frame.start_offset,
+                                start_tag_end=frame.start_tag_end,
+                                inner_end=end_tag_start,
+                                end_offset=end_tag_end if pos == 0 else end_tag_start,
+                            )
+                        )
                 return
 
 
@@ -189,17 +290,73 @@ def remove_elements_by_id(
     *,
     tag: str | None = None,
 ) -> str:
-    result = html_text
-    for elem_id in element_ids:
-        while True:
-            span = find_element_span(result, element_id=elem_id, tag=tag)
-            if span is None:
-                break
-            result = result[: span.start_offset] + result[span.end_offset :]
-    return result
+    id_set = frozenset(elem_id for elem_id in element_ids if elem_id)
+    if not id_set:
+        return html_text
+    finder = _MultiElementSpanFinder(html_text, target_ids=id_set, target_tag=tag)
+    finder.feed(html_text)
+    finder.close()
+    if not finder.spans:
+        return html_text
+    parts: list[str] = []
+    cursor = 0
+    for span in sorted(finder.spans, key=lambda s: s.start_offset):
+        if span.start_offset < cursor:
+            continue
+        parts.append(html_text[cursor : span.start_offset])
+        cursor = span.end_offset
+    parts.append(html_text[cursor:])
+    return "".join(parts)
 
 
-_HIDDEN_ATTR_RE = re.compile(r"\s+hidden(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?", re.I)
+def _strip_hidden_attribute_from_open_tag(open_tag: str) -> str:
+    inner_end = len(open_tag) - (2 if open_tag.endswith("/>") else 1)
+    suffix = open_tag[inner_end:]
+    pos = 1
+    while pos < inner_end and not open_tag[pos].isspace():
+        pos += 1
+    out: list[str] = [open_tag[:pos]]
+
+    while pos < inner_end:
+        ws_start = pos
+        while pos < inner_end and open_tag[pos].isspace():
+            pos += 1
+        if pos >= inner_end:
+            break
+        tok_start = pos
+        name_end = pos
+        while name_end < inner_end and not (
+            open_tag[name_end].isspace() or open_tag[name_end] == "="
+        ):
+            name_end += 1
+        attr_name = open_tag[tok_start:name_end]
+        pos = name_end
+        while pos < inner_end and open_tag[pos].isspace():
+            pos += 1
+        if pos < inner_end and open_tag[pos] == "=":
+            pos += 1
+            while pos < inner_end and open_tag[pos].isspace():
+                pos += 1
+            if pos < inner_end and open_tag[pos] in {"'", '"'}:
+                quote_char = open_tag[pos]
+                pos += 1
+                while pos < inner_end and open_tag[pos] != quote_char:
+                    pos += 1
+                if pos < inner_end:
+                    pos += 1
+            else:
+                while pos < inner_end and not open_tag[pos].isspace():
+                    pos += 1
+        else:
+            pos = name_end
+
+        if attr_name.lower() == "hidden":
+            continue
+        out.append(open_tag[ws_start:pos])
+
+    if suffix == "/>" and not out[-1].endswith(" "):
+        return "".join(out) + " " + suffix
+    return "".join(out) + suffix
 
 
 def set_element_hidden(
@@ -213,7 +370,7 @@ def set_element_hidden(
     if span is None:
         return html_text
     open_tag = html_text[span.start_offset : span.start_tag_end]
-    cleaned_open_tag = _HIDDEN_ATTR_RE.sub("", open_tag)
+    cleaned_open_tag = _strip_hidden_attribute_from_open_tag(open_tag)
     if hidden:
         if cleaned_open_tag.endswith("/>"):
             new_open_tag = cleaned_open_tag[:-2].rstrip() + " hidden />"
@@ -270,6 +427,7 @@ class _BalancedTagChecker(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.tracked: frozenset[str] = frozenset(t.lower() for t in tags)
         self.counts: dict[str, int] = {t: 0 for t in self.tracked}
+        self.underflows: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tl = tag.lower()
@@ -280,6 +438,8 @@ class _BalancedTagChecker(HTMLParser):
         tl = tag.lower()
         if tl in self.tracked and tl not in VOID_HTML_ELEMENTS:
             self.counts[tl] -= 1
+            if self.counts[tl] < 0:
+                self.underflows.add(tl)
 
 
 def check_balanced_tags(
@@ -289,9 +449,17 @@ def check_balanced_tags(
     checker = _BalancedTagChecker(tags)
     checker.feed(html_text)
     checker.close()
-    return [
-        f"Tag <{t}> desbalanceada (saldo {delta})" for t, delta in checker.counts.items() if delta
-    ]
+    errors: list[str] = []
+    for t in sorted(checker.tracked):
+        if t in checker.underflows:
+            errors.append(f"Tag </{t}> fechada antes de abertura correspondente")
+        elif checker.counts[t]:
+            errors.append(f"Tag <{t}> desbalanceada (saldo {checker.counts[t]})")
+    return errors
+
+
+_CSS_NO_TRAILING_SPACE_CHARS = frozenset({" ", "{", "}", ";", ",", ">", "~", ":"})
+_CSS_STRIP_PRE_SPACE_CHARS = frozenset({"{", "}", ";", ",", ">", "~"})
 
 
 def minify_css(css_text: str) -> str:
@@ -334,20 +502,26 @@ def minify_css(css_text: str) -> str:
             continue
 
         if ch.isspace():
-            if not out or out[-1] == " ":
+            if not out or out[-1] in _CSS_NO_TRAILING_SPACE_CHARS:
                 i += 1
                 continue
             out.append(" ")
             i += 1
             continue
 
+        if ch in _CSS_STRIP_PRE_SPACE_CHARS:
+            while out and out[-1] == " ":
+                out.pop()
+            if ch == "}" and out and out[-1] == ";":
+                out.pop()
+            out.append(ch)
+            i += 1
+            continue
+
         out.append(ch)
         i += 1
 
-    joined = "".join(out).strip()
-    joined = re.sub(r"\s*([{}:;,>~])\s*", r"\1", joined)
-    joined = joined.replace(";}", "}")
-    return joined
+    return "".join(out).strip()
 
 
 class _ProtectedBlockFinder(HTMLParser):
@@ -378,9 +552,74 @@ class _ProtectedBlockFinder(HTMLParser):
             self.active_start = -1
 
 
+_BLOCK_HTML_TAGS = frozenset(
+    {
+        "html",
+        "head",
+        "body",
+        "meta",
+        "link",
+        "title",
+        "style",
+        "script",
+        "header",
+        "nav",
+        "main",
+        "section",
+        "article",
+        "aside",
+        "footer",
+        "div",
+        "p",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "ul",
+        "ol",
+        "li",
+        "dl",
+        "dt",
+        "dd",
+        "table",
+        "thead",
+        "tbody",
+        "tfoot",
+        "tr",
+        "th",
+        "td",
+        "caption",
+        "colgroup",
+        "col",
+        "form",
+        "fieldset",
+        "legend",
+        "figure",
+        "figcaption",
+        "details",
+        "summary",
+        "dialog",
+        "hr",
+        "br",
+    }
+)
+_BLOCK_TAG_LIST_RE = "|".join(sorted(_BLOCK_HTML_TAGS))
+_BLOCK_CLOSE_TO_TAG_RE = re.compile(
+    rf"(</(?:{_BLOCK_TAG_LIST_RE})\s*>)\s+(<)",
+    re.IGNORECASE,
+)
+_TAG_TO_BLOCK_OPEN_RE = re.compile(
+    rf"(>)\s+(<(?:{_BLOCK_TAG_LIST_RE})(?=[\s>/]))",
+    re.IGNORECASE,
+)
+
+
 def _minify_html_fragment(fragment: str) -> str:
     cleaned = re.sub(r"<!--(?!\[if)[\s\S]*?-->", "", fragment)
-    cleaned = re.sub(r">\s+<", "><", cleaned)
+    cleaned = _BLOCK_CLOSE_TO_TAG_RE.sub(r"\1\2", cleaned)
+    cleaned = _TAG_TO_BLOCK_OPEN_RE.sub(r"\1\2", cleaned)
     cleaned = re.sub(r"[ \t\r\n]{2,}", " ", cleaned)
     return cleaned
 
@@ -399,12 +638,28 @@ def minify_html(html_text: str) -> str:
         if start > cursor:
             parts.append(_minify_html_fragment(html_text[cursor:start]))
         block = html_text[start:end]
-        if block.lower().startswith("<style") and block.lower().endswith("</style>"):
+        lowered_block = block.lower()
+        if lowered_block.startswith("<style") and lowered_block.endswith("</style>"):
             open_end = _scan_tag_end(block, 0)
-            close_idx = block.lower().rfind("</style>")
+            close_idx = lowered_block.rfind("</style>")
             parts.append(
                 block[:open_end] + minify_css(block[open_end:close_idx]) + block[close_idx:]
             )
+        elif lowered_block.startswith("<script") and lowered_block.endswith("</script>"):
+            open_end = _scan_tag_end(block, 0)
+            open_tag = block[:open_end].lower()
+            if "application/ld+json" in open_tag:
+                close_idx = lowered_block.rfind("</script>")
+                raw_json = block[open_end:close_idx].strip()
+                try:
+                    compact = json.dumps(
+                        json.loads(raw_json), ensure_ascii=False, separators=(",", ":")
+                    )
+                    parts.append(block[:open_end] + compact + block[close_idx:])
+                except json.JSONDecodeError:
+                    parts.append(block)
+            else:
+                parts.append(block)
         else:
             parts.append(block)
         cursor = end

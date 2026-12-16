@@ -71,7 +71,7 @@ def test_audit_web_dir_clean_and_violations(tmp_path: Path) -> None:
         content="default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'" />
 </head>
 <body>
-  <p>Garantia Zero-PII</p>
+  <p>Garantia ZERO-PII</p>
   <a href="https://vstiago.github.io/direitos-br/" target="_blank">Direitos</a>
 </body>
 </html>
@@ -96,6 +96,18 @@ def test_audit_web_dir_clean_and_violations(tmp_path: Path) -> None:
     )
     assert "forbidden-cdn-host" not in {i.code for i in audit_web_dir(allowed_cfg)}
 
+    # Reject dotfile prefix confusion and path traversal in PRECACHE_URLS / icons
+    (web_dir / "sw.js").write_text(
+        'const CACHE_NAME = "app-teste-v1.2.3";\n'
+        'const PRECACHE_URLS = ["./", "../escape.js", "./.well-known/a.txt"];\n'
+        'self.addEventListener("activate", () =>\n'
+        '  caches.keys().then(k => k.filter(x => x.startsWith("app-teste-"))));\n',
+        encoding="utf-8",
+    )
+    sw_issues = [i.message for i in audit_web_dir(cfg) if i.code == "sw-missing-precache-target"]
+    assert any("../escape.js" in msg for msg in sw_issues)
+    assert any("./.well-known/a.txt" in msg for msg in sw_issues)
+
 
 def test_check_project_versions(tmp_path: Path) -> None:
     root = tmp_path / "proj"
@@ -119,7 +131,12 @@ def test_check_project_versions(tmp_path: Path) -> None:
         "utf-8",
     )
     (root / "glama.json").write_text(
-        json.dumps({"$schema": "https://glama.ai/schema.json", "maintainers": ["vstiago"]}),
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": ["vstiago"],
+            }
+        ),
         "utf-8",
     )
     (root / "README.md").write_text("# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\n", "utf-8")
@@ -137,7 +154,49 @@ def test_check_project_versions(tmp_path: Path) -> None:
     )
     assert check_project_versions(cfg) == []
 
-    # Mismatch sw.js version
+    # Reject empty packages/remotes and wrong glama schema
+    (root / "server.json").write_text(
+        json.dumps(
+            {
+                "name": "io.github.vstiago/pkg",
+                "description": "Ferramenta determinística offline.",
+                "version": "1.2.3",
+                "packages": [],
+                "remotes": [],
+            }
+        ),
+        "utf-8",
+    )
+    (root / "glama.json").write_text(
+        json.dumps({"$schema": "https://example.org/wrong.json", "maintainers": ["vstiago"]}),
+        "utf-8",
+    )
+    schema_errs = check_project_versions(cfg)
+    assert any("packages" in e for e in schema_errs)
+    assert any("remotes" in e for e in schema_errs)
+    assert any("$schema" in e for e in schema_errs)
+
+    # Restore valid server/glama and test sw.js version mismatch
+    (root / "server.json").write_text(
+        json.dumps(
+            {
+                "name": "io.github.vstiago/pkg",
+                "description": "Ferramenta determinística offline.",
+                "version": "1.2.3",
+                "packages": [{"version": "1.2.3"}],
+            }
+        ),
+        "utf-8",
+    )
+    (root / "glama.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": ["vstiago"],
+            }
+        ),
+        "utf-8",
+    )
     (root / "web" / "sw.js").write_text('const CACHE_NAME = "pkg-v1.0.0";\n', "utf-8")
     errs = check_project_versions(cfg)
     assert len(errs) == 1

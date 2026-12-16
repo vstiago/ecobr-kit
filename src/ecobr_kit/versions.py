@@ -79,12 +79,18 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
                     errors.append(
                         f"{config.server_json_rel}: version={srv.get('version')!r} != {expected!r}"
                     )
-                for idx, pkg in enumerate(srv.get("packages", [])):
-                    if pkg.get("version") != expected:
-                        errors.append(
-                            f"{config.server_json_rel}: packages[{idx}].version="
-                            f"{pkg.get('version')!r} != {expected!r}"
-                        )
+                packages = srv.get("packages")
+                if not isinstance(packages, list) or not packages:
+                    errors.append(
+                        f"{config.server_json_rel}: lista 'packages' obrigatória e não vazia."
+                    )
+                else:
+                    for idx, pkg in enumerate(packages):
+                        if pkg.get("version") != expected:
+                            errors.append(
+                                f"{config.server_json_rel}: packages[{idx}].version="
+                                f"{pkg.get('version')!r} != {expected!r}"
+                            )
                 if config.expected_mcp_name and srv.get("name") != config.expected_mcp_name:
                     errors.append(
                         f"{config.server_json_rel}: name={srv.get('name')!r} != "
@@ -95,12 +101,23 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
                     errors.append(
                         f"{config.server_json_rel}: description deve ter entre 1 e 100 caracteres."
                     )
-                for idx, remote in enumerate(srv.get("remotes", [])):
-                    url = str(remote.get("url", ""))
-                    if remote.get("type") != "streamable-http" or not url.startswith("https://"):
+                if "remotes" in srv:
+                    remotes = srv.get("remotes")
+                    if not isinstance(remotes, list) or not remotes:
                         errors.append(
-                            f"{config.server_json_rel}: remotes[{idx}] inválido ({remote!r})."
+                            f"{config.server_json_rel}: lista 'remotes' presente "
+                            "não pode ser vazia."
                         )
+                    else:
+                        for idx, remote in enumerate(remotes):
+                            url = str(remote.get("url", ""))
+                            if remote.get("type") != "streamable-http" or not url.startswith(
+                                "https://"
+                            ):
+                                errors.append(
+                                    f"{config.server_json_rel}: remotes[{idx}] "
+                                    f"inválido ({remote!r})."
+                                )
             except json.JSONDecodeError as exc:
                 errors.append(f"{config.server_json_rel}: JSON inválido ({exc}).")
 
@@ -111,8 +128,11 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
         else:
             try:
                 glama = json.loads(glama_path.read_text(encoding="utf-8"))
-                if "$schema" not in glama:
-                    errors.append(f"{config.glama_json_rel}: '$schema' ausente.")
+                expected_schema = "https://glama.ai/mcp/schemas/server.json"
+                if glama.get("$schema") != expected_schema:
+                    errors.append(
+                        f"{config.glama_json_rel}: '$schema' deve ser {expected_schema!r}."
+                    )
                 maintainers = glama.get("maintainers", [])
                 if config.expected_maintainer and config.expected_maintainer not in maintainers:
                     errors.append(
