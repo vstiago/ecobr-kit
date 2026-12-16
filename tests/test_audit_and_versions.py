@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ecobr_kit import VersionCheckConfig, WebAuditConfig, audit_web_dir, check_project_versions
+from ecobr_kit.cli import main
+
+
+def _create_clean_web_dir(web_dir: Path, prefix: str = "app-teste-") -> None:
+    web_dir.mkdir(parents=True, exist_ok=True)
+    (web_dir / "icons").mkdir(exist_ok=True)
+    (web_dir / "icons" / "icon-192.png").write_bytes(b"png")
+    (web_dir / "app.js").write_text("console.log('ok');\n", encoding="utf-8")
+    (web_dir / "index.html").write_text(
+        """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'" />
+  <span class="brand-tag">v1.2.3</span>
+</head>
+<body>
+  <a href="https://vstiago.github.io/mei-br/">MEI</a>
+</body>
+</html>
+""",
+        encoding="utf-8",
+    )
+    (web_dir / "manifest.webmanifest").write_text(
+        json.dumps(
+            {
+                "id": "/app-teste/",
+                "name": "App Teste",
+                "icons": [{"src": "./icons/icon-192.png", "sizes": "192x192"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (web_dir / "sw.js").write_text(
+        f"""
+const CACHE_NAME = "{prefix}v1.2.3";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+self.addEventListener("activate", (ev) => {{
+  caches.keys().then((keys) => keys.filter((k) => k.startsWith("{prefix}") && k !== CACHE_NAME));
+}});
+""",
+        encoding="utf-8",
+    )
+
+
+def test_audit_web_dir_clean_and_violations(tmp_path: Path) -> None:
+    web_dir = tmp_path / "web"
+    _create_clean_web_dir(web_dir)
+
+    cfg = WebAuditConfig(
+        web_dir=web_dir,
+        cache_prefix="app-teste-",
+        require_all_js_precached=True,
+    )
+    assert audit_web_dir(cfg) == []
+    assert main(["audit", "--web-dir", str(web_dir), "--cache-prefix", "app-teste-"]) == 0
+
+    # Introduce violations
+    (web_dir / "extra.js").write_text("import 'https://fonts.googleapis.com/css';\n", "utf-8")
+    (web_dir / "index.html").write_text(
+        """<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'" />
+</head>
+<body>
+  <p>Garantia Zero-PII</p>
+  <a href="https://vstiago.github.io/direitos-br/" target="_blank">Direitos</a>
+</body>
+</html>
+""",
+        encoding="utf-8",
+    )
+    issues = audit_web_dir(cfg)
+    codes = {issue.code for issue in issues}
+    assert "forbidden-cdn-host" in codes
+    assert "csp-unsafe-inline-script" in codes
+    assert "csp-frame-ancestors-meta" in codes
+    assert "forbidden-ui-jargon" in codes
+    assert "sibling-target-blank" in codes
+    assert "sw-js-not-precached" in codes
+    assert main(["audit", "--web-dir", str(web_dir), "--cache-prefix", "app-teste-"]) == 1
+
+    # Allowed host escape hatch (e.g., atlas-risco-br)
+    allowed_cfg = WebAuditConfig(
+        web_dir=web_dir,
+        cache_prefix="app-teste-",
+        allowed_hosts=("fonts.googleapis.com",),
+    )
+    assert "forbidden-cdn-host" not in {i.code for i in audit_web_dir(allowed_cfg)}
+
+
+def test_check_project_versions(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    (root / "src" / "pkg").mkdir(parents=True)
+    _create_clean_web_dir(root / "web", prefix="pkg-")
+    (root / "pyproject.toml").write_text('[project]\nname="pkg"\nversion="1.2.3"\n', "utf-8")
+    (root / "src" / "pkg" / "__init__.py").write_text('__version__ = "1.2.3"\n', "utf-8")
+    (root / "src" / "pkg" / "mcp_server.py").write_text(
+        'srv = Server("pkg", version="1.2.3")\n', "utf-8"
+    )
+    (root / "server.json").write_text(
+        json.dumps(
+            {
+                "name": "io.github.vstiago/pkg",
+                "description": "Ferramenta determinística offline.",
+                "version": "1.2.3",
+                "packages": [{"version": "1.2.3"}],
+                "remotes": [{"type": "streamable-http", "url": "https://example.org/mcp"}],
+            }
+        ),
+        "utf-8",
+    )
+    (root / "glama.json").write_text(
+        json.dumps({"$schema": "https://glama.ai/schema.json", "maintainers": ["vstiago"]}),
+        "utf-8",
+    )
+    (root / "README.md").write_text("# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\n", "utf-8")
+
+    cfg = VersionCheckConfig(
+        root=root,
+        init_file_rel="src/pkg/__init__.py",
+        mcp_server_rel="src/pkg/mcp_server.py",
+        expected_mcp_name="io.github.vstiago/pkg",
+        glama_json_rel="glama.json",
+        require_mcp_name_in_readme=True,
+        index_html_rel="web/index.html",
+        sw_js_rel="web/sw.js",
+        sw_cache_prefix="pkg-",
+    )
+    assert check_project_versions(cfg) == []
+
+    # Mismatch sw.js version
+    (root / "web" / "sw.js").write_text('const CACHE_NAME = "pkg-v1.0.0";\n', "utf-8")
+    errs = check_project_versions(cfg)
+    assert len(errs) == 1
+    assert "CACHE_NAME" in errs[0]

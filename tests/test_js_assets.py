@@ -1,0 +1,354 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+ASSETS_DIR = Path(__file__).resolve().parents[1] / "src" / "ecobr_kit" / "assets"
+JS_DIR = ASSETS_DIR / "js"
+
+
+def test_all_js_assets_pass_node_syntax_check() -> None:
+    node = shutil.which("node")
+    assert node is not None, "Node.js obrigatório para validar assets JS"
+    js_files = sorted(JS_DIR.glob("*.js"))
+    assert len(js_files) == 13
+    for js_file in js_files:
+        proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
+        assert proc.returncode == 0, f"Erro de sintaxe em {js_file.name}: {proc.stderr}"
+
+
+def test_js_modules_behavioral_contracts() -> None:
+    node = shutil.which("node")
+    assert node is not None
+
+    script = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+const assetsDir = process.argv[1];
+const jsDir = path.join(assetsDir, "js");
+const registry = JSON.parse(
+  fs.readFileSync(path.join(assetsDir, "registry", "ecosystem.json"), "utf8"),
+);
+
+// 1. ecosystem.json invariants
+assert.equal(registry.sites.length, 5);
+for (const s of registry.sites) {
+  assert.ok(s.id && s.url.startsWith("https://") && s.repoUrl.startsWith("https://"));
+}
+
+// 2. theme-init.js classic IIFE
+{
+  const attrs = {};
+  const root = {
+    dataset: {},
+    setAttribute(k, v) { attrs[k] = v; },
+    removeAttribute(k) { delete attrs[k]; },
+  };
+  const store = { "ecobr:theme": '"dark"', "ecobr:font": "lg" };
+  const code = fs.readFileSync(path.join(jsDir, "theme-init.js"), "utf8");
+  vm.runInNewContext(code, {
+    window: { localStorage: { getItem: (k) => store[k] ?? null } },
+    document: { documentElement: root, currentScript: { dataset: {} } },
+  });
+  assert.equal(attrs["data-theme"], "dark");
+  assert.equal(root.dataset.fontScale, "lg");
+}
+
+// 3. prefs.js reactive preferences (tri-state & storage/pageshow)
+const prefs = await import(path.join(jsDir, "prefs.js"));
+{
+  const attrs = {};
+  const storeData = new Map();
+  const winListeners = {};
+  const root = {
+    dataset: {},
+    setAttribute(k, v) { attrs[k] = v; },
+    removeAttribute(k) { delete attrs[k]; },
+  };
+  const fakeWin = {
+    localStorage: {
+      getItem: (k) => storeData.get(k) ?? null,
+      setItem: (k, v) => storeData.set(k, String(v)),
+      removeItem: (k) => storeData.delete(k),
+    },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener: (ev, fn) => { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+    removeEventListener: () => {},
+    dispatchEvent: () => {},
+    CustomEvent: class CustomEvent {
+      constructor(t, i) { this.type = t; this.detail = i?.detail; }
+    },
+  };
+  const btn = {
+    textContent: "",
+    setAttribute() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const ctrl = prefs.initEcoPrefs({
+    cycle: "tri",
+    themeButton: btn,
+    win: fakeWin,
+    doc: { documentElement: root },
+  });
+  assert.equal(ctrl.getThemeMode(), "auto");
+  ctrl.cycleTheme();
+  assert.equal(ctrl.getThemeMode(), "dark");
+  assert.equal(storeData.get(prefs.ECO_THEME_KEY), "dark");
+  assert.equal(btn.textContent, "Tema: Escuro");
+  storeData.set(prefs.ECO_THEME_KEY, "light");
+  winListeners.storage.forEach((fn) => fn({ key: null }));
+  assert.equal(ctrl.getThemeMode(), "light");
+  ctrl.destroy();
+}
+
+// 4. eco-shell.js Micro-Bar & Command Palette
+const shell = await import(path.join(jsDir, "eco-shell.js"));
+{
+  assert.equal(shell.normalizeSearchText("13º Salário & Médica"), "13o salario medica");
+  function makeMockEl(tag) {
+    const attrs = {};
+    const listeners = {};
+    return {
+      tagName: tag.toUpperCase(),
+      children: [],
+      className: "",
+      textContent: "",
+      href: "",
+      open: false,
+      value: "",
+      classList: { add() {}, toggle() {} },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      removeAttribute(k) { delete attrs[k]; },
+      appendChild(ch) { this.children.push(ch); },
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+      removeEventListener() {},
+      dispatch(ev, o) { (listeners[ev] || []).forEach((fn) => fn(o || {})); },
+      focus() {},
+      remove() {},
+    };
+  }
+  const host = makeMockEl("div");
+  const mockDoc = {
+    body: makeMockEl("body"),
+    activeElement: null,
+    createElement: (t) => makeMockEl(t),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  shell.renderEcoMicroBar(host, {
+    currentSiteId: "mei",
+    registry,
+    includeDevLink: true,
+    doc: mockDoc,
+  });
+  const nav = host.children[0].children[0];
+  assert.equal(nav.children.length, 6);
+  const meiPill = nav.children.find((a) => a.href.includes("/mei-br/"));
+  assert.equal(meiPill.getAttribute("aria-current"), "page");
+  assert.equal(meiPill.getAttribute("target"), null);
+
+  let selected = null;
+  const pal = shell.createCommandPalette({
+    items: [
+      { id: "das", title: "Calcular DAS MEI", category: "MEI", keywords: ["pgdas"] },
+      { id: "sisu", title: "Simulador SISU", category: "Estudantes", keywords: ["enem"] },
+    ],
+    onSelect: (it) => { selected = it.id; },
+    doc: mockDoc,
+    win: {},
+  });
+  pal.open();
+  const dialog = mockDoc.body.children[0];
+  const input = dialog.children[0].children[0];
+  input.value = "das";
+  input.dispatch("input");
+  assert.equal(pal.getFiltered().length, 1);
+  input.dispatch("keydown", { key: "Enter" });
+  assert.equal(selected, "das");
+  pal.destroy();
+}
+
+// 5. qrcode.js, pii-guard.js, decimal-math.js, share-state-core.js
+const qr = await import(path.join(jsDir, "qrcode.js"));
+const pii = await import(path.join(jsDir, "pii-guard.js"));
+const math = await import(path.join(jsDir, "decimal-math.js"));
+const shareState = await import(path.join(jsDir, "share-state-core.js"));
+{
+  const mat = qr.encodeQrMatrix("https://vstiago.github.io/mei-br/#s=abc");
+  assert.ok(mat.size >= 21);
+  const pathObj = qr.qrMatrixToSvgPath(mat, 4);
+  assert.ok(pathObj.pathData.startsWith("M"));
+
+  assert.ok(pii.containsPiiInInput({ cpf: "123.456.789-00" }));
+  assert.ok(pii.containsPiiInInput("meu.email@exemplo.com"));
+  assert.ok(pii.containsPiiInInput("241012345678"));
+  assert.equal(pii.containsPiiInInput({ salario: "2500.00", uf: "SP", dias: 15 }), null);
+
+  assert.equal(math.toCents("1.234,56"), 123456n);
+  assert.equal(math.formatBrlFromCents(123456n), "R$ 1.234,56");
+  assert.equal(math.divHalfUpBigInt(5n, 2n), 3n);
+  assert.equal(math.mulDecimalHalfUp("100.00", "0.285", 2), 2850n);
+
+  assert.throws(() =>
+    shareState.buildFragmentShareUrl({
+      baseUrl: "https://vstiago.github.io/direitos-br/",
+      slug: "rescisao",
+      payload: { cpf: "111.222.333-44" },
+    }),
+  );
+  const url = shareState.buildFragmentShareUrl({
+    baseUrl: "https://vstiago.github.io/direitos-br/",
+    slug: "rescisao",
+    payload: { v: 2, f: { salario: "3200.00" } },
+    format: "slug_and_s",
+  });
+  assert.ok(url.includes("#rescisao&s=") && !url.includes("?"));
+  const parsed = shareState.parseFragmentShareHash(new URL(url).hash);
+  assert.equal(parsed.slug, "rescisao");
+  assert.equal(parsed.payload.f.salario, "3200.00");
+  assert.equal(shareState.decodeSharePayload("invalid!!!"), null);
+}
+
+// 6. share-card.js & report-core.js
+const card = await import(path.join(jsDir, "share-card.js"));
+const report = await import(path.join(jsDir, "report-core.js"));
+{
+  const blocked = card.buildSafeCardPayload({
+    siteId: "mei",
+    title: "CNPJ 12.345.678/0001-90",
+  });
+  assert.equal(blocked.ok, false);
+  const okCard = card.buildSafeCardPayload({
+    siteId: "estudante",
+    slug: "sisu",
+    title: "Nota Ponderada SISU",
+    highlights: ["Média final calculada: 712,40 pontos"],
+  });
+  assert.equal(okCard.ok, true);
+  assert.ok(!JSON.stringify(okCard).includes("Zero-PII"));
+
+  const ics = report.buildIcsCalendar({
+    calName: "MEI 2027",
+    events: [{ uid: "das-jan@ecobr", dateCompact: "20270120", summary: "Vencimento DAS, Janeiro" }],
+  });
+  assert.ok(ics.includes("BEGIN:VCALENDAR") && ics.includes("SUMMARY:Vencimento DAS\\, Janeiro"));
+}
+
+// 7. shared-state-core.js, compare-core.js & webmcp-core.js
+const sharedStoreMod = await import(path.join(jsDir, "shared-state-core.js"));
+const compareMod = await import(path.join(jsDir, "compare-core.js"));
+const webmcpMod = await import(path.join(jsDir, "webmcp-core.js"));
+{
+  const mem = new Map();
+  const store = sharedStoreMod.createSharedStateStore({
+    storageKey: "test_shared_v1",
+    storage: {
+      getItem: (k) => mem.get(k) ?? null,
+      setItem: (k, v) => mem.set(k, v),
+      removeItem: (k) => mem.delete(k),
+    },
+    fieldLinks: {
+      renda: { label: "Renda", type: "money", controls: ["a-renda", "b-renda"] },
+    },
+  });
+  store.capture("a-renda", "2500.00");
+  const prefill = store.computePanelPrefill(["b-renda"]);
+  assert.equal(prefill[0].value, "2500.00");
+
+  const snapA = compareMod.createScenarioSnapshot({
+    id: "A",
+    metrics: [{ key: "das", label: "DAS", value: "80.00", kind: "money", better: "lower" }],
+  });
+  const snapB = compareMod.createScenarioSnapshot({
+    id: "B",
+    metrics: [{ key: "das", label: "DAS", value: "60.00", kind: "money", better: "lower" }],
+  });
+  const cmp = compareMod.compareScenarios(snapA, snapB);
+  assert.equal(cmp.rows[0].tone, "good");
+  assert.equal(cmp.rows[0].deltaFormatted, "-R$ 20,00");
+
+  const registered = [];
+  const mc = {
+    registerTool(desc) {
+      if (desc.name === "fail_me") throw new Error("boom");
+      registered.push(desc);
+    },
+  };
+  const res = webmcpMod.registerWebMcpToolsBatch(
+    [
+      { name: "fail_me", execute: () => ({ ok: 1 }) },
+      { name: "calc_ok", description: "Teste", execute: (inp) => ({ dobra: inp.x * 2 }) },
+    ],
+    { modelContext: mc, returnEnvelope: true, throwOnPii: false },
+  );
+  assert.equal(res.registeredCount, 1);
+  assert.equal(res.errors.length, 1);
+  const piiBlocked = await registered[0].execute({ cpf: "111.222.333-44" });
+  assert.equal(piiBlocked.ok, false);
+  const okRun = await registered[0].execute({ x: 21 });
+  assert.equal(okRun.resultado.dobra, 42);
+}
+
+// 8. sw-runtime.js strict cachePrefix enforcement & activation cleanup
+{
+  const listeners = {};
+  const deleted = [];
+  const swCode = fs.readFileSync(path.join(jsDir, "sw-runtime.js"), "utf8");
+  const swSandbox = {
+    self: null,
+    URL,
+    Request: class Request {},
+    Response: { redirect: (u, s) => ({ u, s }), error: () => ({ error: true }) },
+    caches: {
+      open: async () => ({ put: async () => {}, match: async () => null }),
+      keys: async () => [
+        "direitos-br-v0.25.0",
+        "mei-br-v0.10.0",
+        "mei-br-v0.11.0",
+        "mei-br-pncp-runtime",
+      ],
+      delete: async (k) => { deleted.push(k); return true; },
+    },
+    fetch: async () => ({ ok: true, clone: () => ({}) }),
+  };
+  swSandbox.self = {
+    location: { origin: "https://vstiago.github.io" },
+    registration: { scope: "https://vstiago.github.io/mei-br/" },
+    addEventListener(ev, fn) { listeners[ev] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  vm.runInNewContext(swCode, swSandbox);
+  assert.throws(() =>
+    swSandbox.self.EcoBrSw.registerServiceWorker(swSandbox.self, { cacheName: "bad" }),
+  );
+  assert.throws(() =>
+    swSandbox.self.EcoBrSw.registerServiceWorker(swSandbox.self, {
+      cachePrefix: "mei-br-",
+      cacheName: "direitos-br-v1",
+    }),
+  );
+  swSandbox.self.EcoBrSw.registerServiceWorker(swSandbox.self, {
+    cachePrefix: "mei-br-",
+    cacheName: "mei-br-v0.11.0",
+    extraKeepCaches: ["mei-br-pncp-runtime"],
+    precacheUrls: ["./index.html"],
+  });
+  let waitPromise = null;
+  listeners.activate({ waitUntil(p) { waitPromise = p; } });
+  await waitPromise;
+  assert.deepEqual(deleted, ["mei-br-v0.10.0"]);
+}
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script, str(ASSETS_DIR)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"Node behavioral check failed:\n{proc.stderr}\n{proc.stdout}"

@@ -1,0 +1,189 @@
+/**
+ * Runtime compartilhado de Service Worker para PWAs do Ecossistema Aberto BR.
+ * Script clássico compatível com `importScripts("./vendor/ecobr/sw-runtime.js")`.
+ *
+ * REGRA DE SEGURANÇA COMPARTILHADA DE DOMÍNIO (`vstiago.github.io`):
+ * `cachePrefix` é obrigatório e deve terminar com "-" (ex.: "estudante-br-"),
+ * garantindo que nenhum aplicativo apague caches de irmãos na mesma origem.
+ */
+(function (globalScope) {
+  "use strict";
+
+  function validateConfig(config) {
+    if (!config || typeof config !== "object") {
+      throw new Error("EcoBrSw: configuração do Service Worker é obrigatória.");
+    }
+    var cachePrefix = config.cachePrefix;
+    var cacheName = config.cacheName;
+    if (typeof cachePrefix !== "string" || !cachePrefix || !cachePrefix.endsWith("-")) {
+      throw new Error(
+        "EcoBrSw: cachePrefix obrigatório e deve terminar com '-' (ex.: 'meu-app-').",
+      );
+    }
+    if (typeof cacheName !== "string" || !cacheName.startsWith(cachePrefix)) {
+      throw new Error(
+        "EcoBrSw: cacheName ('" + cacheName + "') deve iniciar com cachePrefix ('" + cachePrefix + "').",
+      );
+    }
+  }
+
+  function registerServiceWorker(swScope, config) {
+    validateConfig(config);
+
+    var cachePrefix = config.cachePrefix;
+    var cacheName = config.cacheName;
+    var precacheUrls = Array.isArray(config.precacheUrls) ? config.precacheUrls : [];
+    var extraKeepCaches = Array.isArray(config.extraKeepCaches) ? config.extraKeepCaches : [];
+    var bypassPathPrefixes = Array.isArray(config.bypassPathPrefixes)
+      ? config.bypassPathPrefixes
+      : [];
+    var runtimeCaches = Array.isArray(config.runtimeCaches) ? config.runtimeCaches : [];
+    var offlineRedirectSingleSlug = Boolean(config.offlineRedirectSingleSlug);
+    var networkFirstMatcher =
+      typeof config.networkFirstMatcher === "function" ? config.networkFirstMatcher : null;
+
+    var keepSet = new Set([cacheName].concat(extraKeepCaches));
+
+    swScope.addEventListener("install", function (event) {
+      event.waitUntil(
+        caches
+          .open(cacheName)
+          .then(function (cache) {
+            return Promise.all(
+              precacheUrls.map(function (assetUrl) {
+                var req = new Request(assetUrl, { cache: "reload" });
+                return fetch(req).then(function (resp) {
+                  if (resp && resp.ok) {
+                    return cache.put(assetUrl, resp);
+                  }
+                  return undefined;
+                });
+              }),
+            );
+          })
+          .then(function () {
+            return swScope.skipWaiting();
+          }),
+      );
+    });
+
+    swScope.addEventListener("activate", function (event) {
+      event.waitUntil(
+        caches
+          .keys()
+          .then(function (keys) {
+            return Promise.all(
+              keys
+                .filter(function (k) {
+                  return k.startsWith(cachePrefix) && !keepSet.has(k);
+                })
+                .map(function (k) {
+                  return caches.delete(k);
+                }),
+            );
+          })
+          .then(function () {
+            return swScope.clients.claim();
+          }),
+      );
+    });
+
+    function matchRuntimeCache(pathname) {
+      for (var i = 0; i < runtimeCaches.length; i += 1) {
+        var rule = runtimeCaches[i];
+        if (!rule || !rule.cacheName || typeof rule.match !== "function") continue;
+        if (rule.match(pathname)) return rule.cacheName;
+      }
+      return null;
+    }
+
+    function offlineNavigationFallback(url) {
+      if (offlineRedirectSingleSlug) {
+        var scopePath = new URL(swScope.registration.scope).pathname;
+        var relPath = url.pathname.startsWith(scopePath)
+          ? url.pathname.slice(scopePath.length)
+          : url.pathname.replace(/^\/+/, "");
+        var segs = relPath.split("/").filter(Boolean);
+        if (segs.length === 1 && !segs[0].includes(".")) {
+          var target = scopePath + "#" + segs[0];
+          return Promise.resolve(Response.redirect(target, 302));
+        }
+      }
+      return caches.open(cacheName).then(function (cache) {
+        return cache.match("./index.html", { ignoreSearch: true }).then(function (hit) {
+          return hit || cache.match("./", { ignoreSearch: true }) || Response.error();
+        });
+      });
+    }
+
+    swScope.addEventListener("fetch", function (event) {
+      var request = event.request;
+      if (!request || request.method !== "GET") return;
+
+      var url = new URL(request.url);
+      if (url.origin !== swScope.location.origin) return;
+
+      for (var i = 0; i < bypassPathPrefixes.length; i += 1) {
+        if (url.pathname.includes(bypassPathPrefixes[i])) return;
+      }
+
+      var targetCache = matchRuntimeCache(url.pathname) || cacheName;
+      var canonicalKey = url.origin + url.pathname;
+      var useNetworkFirst =
+        request.mode === "navigate" ||
+        (networkFirstMatcher ? networkFirstMatcher(url, request) : true);
+
+      if (useNetworkFirst) {
+        event.respondWith(
+          fetch(request, { cache: "no-cache" })
+            .then(function (networkResp) {
+              if (networkResp && networkResp.ok) {
+                var clone = networkResp.clone();
+                caches.open(targetCache).then(function (cache) {
+                  return cache.put(canonicalKey, clone);
+                });
+              }
+              return networkResp;
+            })
+            .catch(function () {
+              return caches.open(targetCache).then(function (cache) {
+                return cache.match(canonicalKey, { ignoreSearch: true }).then(function (cached) {
+                  if (cached) return cached;
+                  return cache.match(request, { ignoreSearch: true }).then(function (reqCached) {
+                    if (reqCached) return reqCached;
+                    if (request.mode === "navigate") {
+                      return offlineNavigationFallback(url);
+                    }
+                    return Response.error();
+                  });
+                });
+              });
+            }),
+        );
+        return;
+      }
+
+      event.respondWith(
+        caches.open(targetCache).then(function (cache) {
+          return cache.match(canonicalKey, { ignoreSearch: true }).then(function (cached) {
+            var fetchPromise = fetch(request)
+              .then(function (networkResp) {
+                if (networkResp && networkResp.ok) {
+                  cache.put(canonicalKey, networkResp.clone());
+                }
+                return networkResp;
+              })
+              .catch(function () {
+                return cached || Response.error();
+              });
+            return cached || fetchPromise;
+          });
+        }),
+      );
+    });
+  }
+
+  globalScope.EcoBrSw = {
+    registerServiceWorker: registerServiceWorker,
+  };
+})(self);

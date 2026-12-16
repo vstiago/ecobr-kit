@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ecobr-kit"
+version = "0.1.0"
+description = "Shared design system, offline web primitives, ecosystem registry, and static PWA build toolkit for Ecossistema Aberto BR."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "vstiago" }]
+keywords = ["brazil", "pwa", "civic-tech", "design-system", "offline"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = []
+
+[project.optional-dependencies]
+graphics = ["pillow>=11.0"]
+
+[dependency-groups]
+dev = [
+  "pillow>=11.0",
+  "pytest>=8.3",
+  "ruff>=0.8",
+  "mypy>=1.13",
+]
+
+[project.urls]
+Homepage = "https://vstiago.github.io/"
+Repository = "https://github.com/vstiago/ecobr-kit"
+
+[project.scripts]
+ecobr-kit = "ecobr_kit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecobr_kit"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/ecobr_kit", "pyproject.toml", "README.md", "LICENSE"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+disallow_any_generics = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
