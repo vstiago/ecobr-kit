@@ -123,6 +123,7 @@ export function createCommandPalette({
   list.id = listId;
   list.className = "eco-cmd-list";
   list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Resultados da busca");
 
   dialog.appendChild(header);
   dialog.appendChild(list);
@@ -153,6 +154,7 @@ export function createCommandPalette({
       input.removeAttribute?.("aria-activedescendant");
       const emptyLi = d.createElement("li");
       emptyLi.className = "eco-cmd-empty";
+      emptyLi.setAttribute("role", "presentation");
       emptyLi.textContent = emptyMessage;
       list.appendChild(emptyLi);
       return;

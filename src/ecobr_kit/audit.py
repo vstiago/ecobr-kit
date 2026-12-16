@@ -25,6 +25,25 @@ _SCAN_SUFFIXES: frozenset[str] = frozenset({".html", ".css", ".js", ".webmanifes
 _TEXT_UI_SUFFIXES: frozenset[str] = frozenset({".html", ".webmanifest"})
 
 
+def _resolve_web_asset(web_dir: Path, raw_ref: str) -> tuple[str, Path | None]:
+    ref = str(raw_ref).strip()
+    if not ref or "\x00" in ref or "\\" in ref or ref.startswith("//"):
+        return ref.removeprefix("./").removeprefix("/"), None
+    if ref.startswith("./"):
+        rel = ref[2:]
+    elif ref.startswith("/"):
+        rel = ref[1:]
+    else:
+        rel = ref
+    if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        return rel, None
+    root = web_dir.resolve()
+    candidate = (web_dir / rel).resolve()
+    if not candidate.is_relative_to(root):
+        return rel, None
+    return rel, candidate
+
+
 @dataclass(frozen=True)
 class AuditIssue:
     level: Literal["error", "warning"]
@@ -44,7 +63,7 @@ class WebAuditConfig:
     check_manifest: bool = True
     check_sw: bool = True
     require_all_js_precached: bool = False
-    forbidden_ui_terms: tuple[str, ...] = ("Zero-PII", "zero-PII")
+    forbidden_ui_terms: tuple[str, ...] = ("Zero-PII",)
     check_no_target_blank_siblings: bool = True
     sibling_host_prefix: str = "https://vstiago.github.io/"
 
@@ -159,8 +178,13 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
 
         if file_path.suffix.lower() in _TEXT_UI_SUFFIXES:
             lowered_text = text.lower()
+            seen_terms: set[str] = set()
             for term in config.forbidden_ui_terms:
-                if term.lower() in lowered_text:
+                norm_term = term.lower()
+                if norm_term in seen_terms:
+                    continue
+                seen_terms.add(norm_term)
+                if norm_term in lowered_text:
                     issues.append(
                         AuditIssue(
                             level="error",
@@ -236,8 +260,8 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                     raw_src = str(icon.get("src", "")).strip()
                     if not raw_src:
                         continue
-                    rel_icon = raw_src.removeprefix("./").removeprefix("/")
-                    if ".." in rel_icon.split("/") or not (web_dir / rel_icon).is_file():
+                    rel_icon, icon_path = _resolve_web_asset(web_dir, raw_src)
+                    if icon_path is None or not icon_path.is_file():
                         issues.append(
                             AuditIssue(
                                 level="error",
@@ -304,9 +328,9 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                 if raw_url in {"./", "."}:
                     normalized_precache.add("index.html")
                     continue
-                rel_asset = raw_url.removeprefix("./").removeprefix("/")
+                rel_asset, asset_path = _resolve_web_asset(web_dir, raw_url)
                 normalized_precache.add(rel_asset)
-                if ".." in rel_asset.split("/") or not (web_dir / rel_asset).is_file():
+                if asset_path is None or not asset_path.is_file():
                     issues.append(
                         AuditIssue(
                             level="error",

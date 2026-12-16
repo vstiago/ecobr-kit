@@ -201,3 +201,88 @@ def test_check_project_versions(tmp_path: Path) -> None:
     errs = check_project_versions(cfg)
     assert len(errs) == 1
     assert "CACHE_NAME" in errs[0]
+
+
+def test_wave3_r2_audit_and_versions_regressions(tmp_path: Path) -> None:
+    web_dir = tmp_path / "web"
+    _create_clean_web_dir(web_dir)
+
+    outside_file = tmp_path / "outside.png"
+    outside_file.write_bytes(b"secret")
+    escape_link = web_dir / "icons" / "escape.png"
+    escape_link.symlink_to(outside_file)
+
+    (web_dir / "index.html").write_text(
+        """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'" />
+</head>
+<body>Zero-PII e ZERO-PII no texto.</body>
+</html>
+""",
+        encoding="utf-8",
+    )
+    (web_dir / "manifest.webmanifest").write_text(
+        json.dumps(
+            {
+                "id": "/app-teste/",
+                "name": "App Teste",
+                "icons": [
+                    {"src": "./icons/icon-192.png", "sizes": "192x192"},
+                    {"src": "//etc/passwd", "sizes": "512x512"},
+                    {"src": "./icons/escape.png", "sizes": "256x256"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (web_dir / "sw.js").write_text(
+        """
+const CACHE_NAME = "app-teste-v1.2.3";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js", "//etc/passwd", "./icons/escape.png"];
+self.addEventListener("activate", (ev) => {
+  caches.keys().then((keys) => keys.filter((k) => k.startsWith("app-teste-") && k !== CACHE_NAME));
+});
+""",
+        encoding="utf-8",
+    )
+
+    cfg = WebAuditConfig(
+        web_dir=web_dir,
+        cache_prefix="app-teste-",
+        forbidden_ui_terms=("Zero-PII", "ZERO-PII"),
+    )
+    issues = audit_web_dir(cfg)
+    icon_msgs = [i.message for i in issues if i.code == "manifest-missing-icon"]
+    sw_msgs = [i.message for i in issues if i.code == "sw-missing-precache-target"]
+    ui_msgs = [i.message for i in issues if i.code == "forbidden-ui-jargon"]
+    assert any("/etc/passwd" in msg for msg in icon_msgs)
+    assert any("escape.png" in msg for msg in icon_msgs)
+    assert any("//etc/passwd" in msg for msg in sw_msgs)
+    assert any("./icons/escape.png" in msg for msg in sw_msgs)
+    assert len(ui_msgs) == 1
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "1.2.3"\n',
+        encoding="utf-8",
+    )
+    (repo / "README.md").write_text("Versão v1.2.3\n", encoding="utf-8")
+    (repo / "server.json").write_text(
+        json.dumps(
+            {
+                "version": "1.2.3",
+                "packages": ["not-a-dict"],
+                "remotes": [42],
+            }
+        ),
+        encoding="utf-8",
+    )
+    errs = check_project_versions(
+        VersionCheckConfig(root=repo, server_json_rel="server.json", readme_rel="README.md")
+    )
+    assert any("packages[0]" in err for err in errs)
+    assert any("remotes[0]" in err for err in errs)

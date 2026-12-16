@@ -654,7 +654,7 @@ def minify_html(html_text: str) -> str:
                 try:
                     compact = json.dumps(
                         json.loads(raw_json), ensure_ascii=False, separators=(",", ":")
-                    )
+                    ).replace("</", "<\\/")
                     parts.append(block[:open_end] + compact + block[close_idx:])
                 except json.JSONDecodeError:
                     parts.append(block)

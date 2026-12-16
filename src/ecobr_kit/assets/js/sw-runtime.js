@@ -104,13 +104,14 @@
 
     function matchesBypassPrefix(pathname, prefix) {
       if (!prefix) return false;
-      if (prefix.endsWith("/")) {
-        return pathname.includes(prefix);
+      var norm = prefix.startsWith("/") ? prefix : "/" + prefix;
+      if (norm.endsWith("/")) {
+        return pathname.includes(norm);
       }
       return (
-        pathname === prefix ||
-        pathname.endsWith(prefix) ||
-        pathname.includes(prefix + "/")
+        pathname === norm ||
+        pathname.endsWith(norm) ||
+        pathname.includes(norm + "/")
       );
     }
 
@@ -133,7 +134,7 @@
         var relPath = url.pathname.startsWith(scopePath)
           ? url.pathname.slice(scopePath.length)
           : url.pathname.replace(/^\/+/, "");
-        relPath = relPath.replace(/\/?index\.html$/i, "");
+        relPath = relPath.replace(/(?:^|\/)index\.html$/i, "");
         var segs = relPath.split("/").filter(Boolean);
         if (segs.length === 1 && !segs[0].includes(".")) {
           var targetUrl = new URL("./#" + segs[0], scopeUrl).href;
@@ -197,21 +198,25 @@
       event.respondWith(
         caches.open(targetCache).then(function (cache) {
           return cache.match(canonicalKey, { ignoreSearch: true }).then(function (cached) {
-            var fetchPromise = fetch(request)
+            var revalidatePromise = fetch(request)
               .then(function (networkResp) {
                 if (networkResp && networkResp.ok) {
-                  var clone = networkResp.clone();
-                  var putPromise = cache.put(canonicalKey, clone).catch(function () {});
-                  if (typeof event.waitUntil === "function") {
-                    event.waitUntil(putPromise);
-                  }
+                  return cache
+                    .put(canonicalKey, networkResp.clone())
+                    .catch(function () {})
+                    .then(function () {
+                      return networkResp;
+                    });
                 }
                 return networkResp;
               })
               .catch(function () {
                 return cached || Response.error();
               });
-            return cached || fetchPromise;
+            if (cached && typeof event.waitUntil === "function") {
+              event.waitUntil(revalidatePromise);
+            }
+            return cached || revalidatePromise;
           });
         }),
       );

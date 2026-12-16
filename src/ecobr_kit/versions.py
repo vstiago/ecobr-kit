@@ -86,10 +86,11 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
                     )
                 else:
                     for idx, pkg in enumerate(packages):
-                        if pkg.get("version") != expected:
+                        if not isinstance(pkg, dict) or pkg.get("version") != expected:
+                            actual_v = pkg.get("version") if isinstance(pkg, dict) else pkg
                             errors.append(
                                 f"{config.server_json_rel}: packages[{idx}].version="
-                                f"{pkg.get('version')!r} != {expected!r}"
+                                f"{actual_v!r} != {expected!r}"
                             )
                 if config.expected_mcp_name and srv.get("name") != config.expected_mcp_name:
                     errors.append(
@@ -110,6 +111,12 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
                         )
                     else:
                         for idx, remote in enumerate(remotes):
+                            if not isinstance(remote, dict):
+                                errors.append(
+                                    f"{config.server_json_rel}: remotes[{idx}] "
+                                    f"inválido ({remote!r})."
+                                )
+                                continue
                             url = str(remote.get("url", ""))
                             if remote.get("type") != "streamable-http" or not url.startswith(
                                 "https://"

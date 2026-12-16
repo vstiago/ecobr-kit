@@ -614,3 +614,183 @@ const webmcpMod = await import(path.join(jsDir, "webmcp-core.js"));
         text=True,
     )
     assert proc.returncode == 0, f"Node behavioral check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_wave3_r2_js_regressions() -> None:
+    node = shutil.which("node")
+    assert node is not None
+
+    script = r"""
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+const jsDir = process.argv[2];
+
+// 1. pii-guard ignores float coordinates while blocking large integers
+const piiMod = await import(pathToFileURL(path.join(jsDir, "pii-guard.js")).href);
+assert.equal(
+  piiMod.containsPiiInInput({ lat: -23.55051990123, lng: -46.63330800123456 }),
+  null,
+);
+assert.ok(piiMod.containsPiiInInput({ cpf_num: 12345678901 }));
+
+// 2. eco-shell exposes accessible aria-label on listbox and presentation on empty li
+function makeEl(tag) {
+  const attrs = {};
+  const listeners = {};
+  const el = {
+    tagName: tag.toUpperCase(),
+    attributes: attrs,
+    children: [],
+    className: "",
+    style: {},
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] ?? null; },
+    removeAttribute(k) { delete attrs[k]; },
+    appendChild(c) { el.children.push(c); return c; },
+    addEventListener(t, fn) { (listeners[t] ||= []).push(fn); },
+    removeEventListener() {},
+    replaceChildren(...xs) { el.children = [...xs]; },
+    querySelectorAll() { return []; },
+    contains() { return false; },
+    showModal() { el.open = true; },
+    close() { el.open = false; },
+    focus() {},
+    remove() {},
+    set innerHTML(v) { if (!v) el.children = []; },
+  };
+  return el;
+}
+const ecoMod = await import(pathToFileURL(path.join(jsDir, "eco-shell.js")).href);
+const doc = {
+  body: makeEl("body"),
+  activeElement: null,
+  createElement: (tag) => makeEl(tag),
+  addEventListener() {},
+  removeEventListener() {},
+};
+const pal = ecoMod.createCommandPalette({ items: [], doc, win: { document: doc } });
+pal.open();
+const dialog = doc.body.children.find((c) => c.tagName === "DIALOG");
+const list = dialog.children.find((c) => c.tagName === "UL");
+assert.equal(list.getAttribute("aria-label"), "Resultados da busca");
+assert.equal(list.children.length, 1);
+assert.equal(list.children[0].getAttribute("role"), "presentation");
+pal.destroy();
+
+// 3. sw-runtime: bypass normalization, sync waitUntil on SWR cache hit, index.html regex
+const swCode = fs.readFileSync(path.join(jsDir, "sw-runtime.js"), "utf8");
+const store = new Map([
+  ["https://app.test/app.js", { ok: true, status: 200, clone() { return { ...this }; } }],
+  ["https://app.test/sub/", { ok: true, status: 200, clone() { return { ...this }; } }],
+]);
+let putCount = 0;
+let fetchFail = false;
+const swListeners = {};
+class FakeReq { constructor(u) { this.url = String(u); } }
+const FakeResp = {
+  redirect(u, status) { return { status, location: String(u) }; },
+  error() { return { status: 0, type: "error" }; },
+};
+const ctx = {
+  URL,
+  Request: FakeReq,
+  Response: FakeResp,
+  caches: {
+    async open() {
+      return {
+        async match(r) { return store.get(typeof r === "string" ? r : r.url) || null; },
+        async put(r, v) { putCount += 1; store.set(typeof r === "string" ? r : r.url, v); },
+      };
+    },
+    async match(r) { return store.get(typeof r === "string" ? r : r.url) || null; },
+    async keys() { return []; },
+  },
+  async fetch(r) {
+    if (fetchFail) throw new Error("offline");
+    return {
+      ok: true,
+      status: 200,
+      type: "basic",
+      clone() { return { ok: true, status: 200, type: "basic", clone: this.clone }; },
+    };
+  },
+  self: {
+    location: { origin: "https://app.test", href: "https://app.test/" },
+    registration: { scope: "https://app.test/" },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+    addEventListener(t, fn) { swListeners[t] = fn; },
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(swCode, ctx);
+ctx.self.EcoBrSw.registerServiceWorker(ctx.self, {
+  cachePrefix: "app-teste-",
+  cacheName: "app-teste-v1",
+  precacheUrls: ["./", "./index.html"],
+  bypassPathPrefixes: ["manifest.webmanifest"],
+  offlineRedirectSingleSlug: true,
+});
+
+// Bypass path missing leading slash should not trigger respondWith
+let bypassCalled = false;
+swListeners.fetch({
+  request: { method: "GET", url: "https://app.test/manifest.webmanifest" },
+  respondWith() { bypassCalled = true; },
+  waitUntil() {},
+});
+assert.equal(bypassCalled, false);
+
+// SWR cache hit must register waitUntil BEFORE respondWith resolves
+let respSettled = false;
+let waitUntilCount = 0;
+const waitPromises = [];
+let respPromise = null;
+swListeners.fetch({
+  request: { method: "GET", mode: "cors", url: "https://app.test/app.js" },
+  respondWith(p) {
+    respPromise = Promise.resolve(p).finally(() => { respSettled = true; });
+  },
+  waitUntil(p) {
+    assert.equal(respSettled, false, "waitUntil chamado após respondWith finalizar");
+    waitUntilCount += 1;
+    waitPromises.push(Promise.resolve(p));
+  },
+});
+await respPromise;
+await Promise.all(waitPromises);
+assert.equal(waitUntilCount, 1);
+assert.equal(putCount, 1);
+
+// Case-insensitive /(?:^|\/)index\.html$/i strips INDEX.HTML but not badindex.html
+fetchFail = true;
+let navResp = null;
+swListeners.fetch({
+  request: { method: "GET", mode: "navigate", url: "https://app.test/sub/INDEX.HTML" },
+  respondWith(p) { navResp = p; },
+  waitUntil() {},
+});
+const fallback = await navResp;
+assert.equal(fallback.status, 302);
+assert.ok(fallback.location.endsWith("#sub"), `Unexpected fallback: ${fallback.location}`);
+
+let badResp = null;
+swListeners.fetch({
+  request: { method: "GET", mode: "navigate", url: "https://app.test/badindex.html" },
+  respondWith(p) { badResp = p; },
+  waitUntil() {},
+});
+const badFallback = await badResp;
+assert.equal(badFallback.type, "error");
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"

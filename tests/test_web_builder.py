@@ -181,3 +181,12 @@ def test_web_builder_v011_edge_cases() -> None:
 
     # 5. check_balanced_tags detects prematurely closed tags even when net count is zero
     assert check_balanced_tags("</div><div>") != []
+
+    # 6. JSON-LD </ breakout sequences are escaped inside inline ld+json scripts
+    ld_html = (
+        '<script type="application/ld+json">{"text": "x<\\/script>y", "sub": "a</head>b"}</script>'
+    )
+    ld_out = minify_html(ld_html)
+    assert r"x<\/script>y" in ld_out
+    assert r"a<\/head>b" in ld_out
+    assert ld_out.count("</script>") == 1
