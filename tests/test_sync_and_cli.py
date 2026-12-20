@@ -24,8 +24,8 @@ def test_registry_loads_all_five_sites() -> None:
     assert mei.modules_count == 26
     assert mei.accent_light == "#0f6b6e"
     estudante = get_site("estudante")
-    assert estudante.version == "0.7.1"
-    assert estudante.modules_count == 16
+    assert estudante.version == "0.12.0"
+    assert estudante.modules_count == 27
     direitos = get_site("direitos")
     assert direitos.version == "0.25.0"
     assert direitos.modules_count == 46

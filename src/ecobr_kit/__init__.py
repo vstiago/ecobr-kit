@@ -42,7 +42,7 @@ from ecobr_kit.web_builder import (
     set_element_hidden,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "ASSET_SOURCES",

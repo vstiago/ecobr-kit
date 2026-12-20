@@ -15,7 +15,7 @@
       "version": null,
       "mcpRegistryName": null,
       "mcpCommand": null,
-      "modulesCount": 92,
+      "modulesCount": 103,
       "modulesUnit": "assuntos indexados",
       "mcpToolsCount": 0,
       "accentLight": "#146341",
@@ -60,15 +60,15 @@
       "navLabel": "Estudante",
       "url": "https://vstiago.github.io/estudante-br/",
       "repoUrl": "https://github.com/vstiago/estudante-br",
-      "version": "0.7.1",
+      "version": "0.12.0",
       "mcpRegistryName": "io.github.vstiago/estudante-br",
       "mcpCommand": "uvx estudante-br serve",
-      "modulesCount": 16,
+      "modulesCount": 27,
       "modulesUnit": "ferramentas",
-      "mcpToolsCount": 24,
+      "mcpToolsCount": 36,
       "accentLight": "#234fa8",
       "accentDark": "#7db1ff",
-      "description": "16 ferramentas 100% offline e privadas para estudantes: SISU, Cotas, FIES, IF/ETEC/CNCT, EJA, Educação Básica/IDEB, Redação ENEM, Simulados, Estágio e Meia-Entrada."
+      "description": "27 ferramentas 100% offline e privadas para estudantes: SISU, Cotas, FIES, ProUni, Seriados, Olimpíadas, Graduação (CR/IRA, ACC, ABNT), Pós/Sucupira, IF/ETEC/CNCT, TRI/.ics, Redação, EJA, Básica (IDEB/Creche), Estágio e Meia-Entrada."
     },
     {
       "id": "atlas",
