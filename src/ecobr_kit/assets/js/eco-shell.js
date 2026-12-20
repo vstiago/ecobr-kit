@@ -13,10 +13,84 @@ export function normalizeSearchText(raw) {
     .trim();
 }
 
+export function formatShortcutLabel(win = null) {
+  const w = win || (typeof window !== "undefined" ? window : null);
+  const nav = w?.navigator || (typeof navigator !== "undefined" ? navigator : null);
+  const platform = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || "");
+  return /mac|iphone|ipad|ipod/i.test(platform) ? "⌘K" : "Ctrl+K";
+}
+
+export function bindHubSearchShortcuts(
+  inputEl,
+  { clearBtn = null, onClear = null, doc = null } = {},
+) {
+  if (!inputEl) return { syncClear() {}, destroy() {} };
+  const d = doc || inputEl.ownerDocument || (typeof document !== "undefined" ? document : null);
+
+  const syncClear = () => {
+    if (clearBtn) {
+      clearBtn.hidden = String(inputEl.value || "").trim().length === 0;
+    }
+  };
+
+  const handleClear = () => {
+    inputEl.value = "";
+    syncClear();
+    if (typeof onClear === "function") {
+      onClear();
+    } else if (typeof inputEl.dispatchEvent === "function" && typeof Event === "function") {
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    inputEl.focus?.();
+  };
+
+  const onInput = () => {
+    syncClear();
+  };
+
+  const onInputKeydown = (ev) => {
+    if (ev.key === "Escape" && String(inputEl.value || "").length > 0) {
+      ev.preventDefault?.();
+      handleClear();
+    }
+  };
+
+  const onDocKeydown = (ev) => {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const target = ev.target;
+    const tag = String(target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+      return;
+    }
+    if (typeof inputEl.offsetParent !== "undefined" && inputEl.offsetParent === null) {
+      return;
+    }
+    ev.preventDefault?.();
+    inputEl.focus?.();
+  };
+
+  inputEl.addEventListener?.("input", onInput);
+  inputEl.addEventListener?.("keydown", onInputKeydown);
+  clearBtn?.addEventListener?.("click", handleClear);
+  d?.addEventListener?.("keydown", onDocKeydown);
+  syncClear();
+
+  return {
+    syncClear,
+    destroy() {
+      inputEl.removeEventListener?.("input", onInput);
+      inputEl.removeEventListener?.("keydown", onInputKeydown);
+      clearBtn?.removeEventListener?.("click", handleClear);
+      d?.removeEventListener?.("keydown", onDocKeydown);
+    },
+  };
+}
+
 export function renderEcoMicroBar(
   hostEl,
   {
     currentSiteId = "",
+    currentSiteHref = "",
     registry = null,
     includeDevLink = false,
     devUrl = "https://vstiago.github.io/dev/",
@@ -40,22 +114,24 @@ export function renderEcoMicroBar(
 
   for (const site of sites) {
     if (!site?.url || !site?.navLabel) continue;
+    const isCurrent = site.id === currentSiteId;
     const link = d.createElement("a");
     link.className = "eco-pill";
-    link.href = site.url;
+    link.href = isCurrent && currentSiteHref ? currentSiteHref : site.url;
     link.textContent = site.navLabel;
-    if (site.id === currentSiteId) {
+    if (isCurrent) {
       link.setAttribute("aria-current", "page");
     }
     nav.appendChild(link);
   }
 
   if (includeDevLink && devUrl) {
+    const isDevCurrent = currentSiteId === "dev";
     const devLink = d.createElement("a");
     devLink.className = "eco-pill";
-    devLink.href = devUrl;
+    devLink.href = isDevCurrent && currentSiteHref ? currentSiteHref : devUrl;
     devLink.textContent = "Dev & MCP";
-    if (currentSiteId === "dev") {
+    if (isDevCurrent) {
       devLink.setAttribute("aria-current", "page");
     }
     nav.appendChild(devLink);

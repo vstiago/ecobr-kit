@@ -884,3 +884,179 @@ assert.equal(bypassResponded, false);
         text=True,
     )
     assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+
+
+def test_v020_ui_and_share_card_regressions() -> None:
+    node = shutil.which("node")
+    assert node is not None
+
+    script = r"""
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const jsDir = process.argv[2];
+const shell = await import(pathToFileURL(path.join(jsDir, "eco-shell.js")).href);
+const report = await import(pathToFileURL(path.join(jsDir, "report-core.js")).href);
+const card = await import(pathToFileURL(path.join(jsDir, "share-card.js")).href);
+
+// 1. renderEcoMicroBar highlights Dev & MCP when currentSiteId === "dev"
+function makeEl(tag) {
+  const listeners = {};
+  const attrs = new Map();
+  return {
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    className: "",
+    textContent: "",
+    hidden: false,
+    value: "",
+    href: "",
+    focused: false,
+    classList: {
+      add(c) { this._c = (this._c || new Set()).add(c); },
+      contains(c) { return Boolean(this._c?.has(c)); },
+    },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? null; },
+    appendChild(ch) { this.children.push(ch); return ch; },
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    removeEventListener(ev, fn) { listeners[ev] = (listeners[ev] || []).filter((f) => f !== fn); },
+    dispatch(ev, payload = {}) {
+      for (const fn of listeners[ev] || []) fn({ preventDefault() {}, ...payload });
+    },
+    focus() { this.focused = true; },
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+}
+
+const mockDoc = {
+  createElement: makeEl,
+  addEventListener(ev, fn) { (this._l ||= {})[ev] = fn; },
+  removeEventListener() {},
+};
+const host = makeEl("div");
+shell.renderEcoMicroBar(host, {
+  currentSiteId: "dev",
+  includeDevLink: true,
+  registry: { sites: [{ id: "portal", navLabel: "Início", url: "https://vstiago.github.io/" }] },
+  doc: mockDoc,
+});
+const nav = host.children[0].children[0];
+assert.equal(nav.children.length, 2);
+assert.equal(nav.children[1].textContent, "Dev & MCP");
+assert.equal(nav.children[1].getAttribute("aria-current"), "page");
+
+// 2. formatShortcutLabel & bindHubSearchShortcuts
+assert.equal(shell.formatShortcutLabel({ navigator: { platform: "Linux x86_64" } }), "Ctrl+K");
+assert.equal(shell.formatShortcutLabel({ navigator: { platform: "MacIntel" } }), "⌘K");
+const input = makeEl("input");
+const clearBtn = makeEl("button");
+let cleared = 0;
+const bound = shell.bindHubSearchShortcuts(input, {
+  clearBtn,
+  onClear: () => { cleared += 1; },
+  doc: mockDoc,
+});
+assert.equal(clearBtn.hidden, true);
+input.value = "sisu";
+input.dispatch("input");
+assert.equal(clearBtn.hidden, false);
+input.dispatch("keydown", { key: "Escape" });
+assert.equal(input.value, "");
+assert.equal(clearBtn.hidden, true);
+assert.equal(cleared, 1);
+bound.destroy();
+
+// 3. report-core extractResultLines: Label: Value, .offer-item, skip boilerplate & header
+const makeNode = (
+  cls,
+  text,
+  { children = {}, attrs = {}, tag = "DIV", inHeader = false, inSkip = false } = {},
+) => ({
+  tagName: tag,
+  textContent: text,
+  classList: { contains: (c) => cls.split(/\s+/).includes(c) },
+  getAttribute: (k) => attrs[k] ?? null,
+  closest(sel) {
+    if (sel === ".sheet-header" && inHeader) return {};
+    if (sel === '[data-share-skip="true"]' && inSkip) return {};
+    return null;
+  },
+  querySelector(sel) {
+    for (const part of sel.split(",").map((s) => s.trim())) {
+      if (children[part]) return children[part];
+    }
+    return null;
+  },
+  querySelectorAll(sel) {
+    if (sel === ".badge" && children._badges) return children._badges;
+    return [];
+  },
+});
+const mockResult = {
+  textContent: "fallback",
+  querySelectorAll() {
+    return [
+      makeNode("", "Cabeçalho", { inHeader: true, tag: "H3" }),
+      makeNode("kpi-box", "PrivacidadeSem cadastro", {
+        children: {
+          ".kpi-label": { textContent: "Privacidade" },
+          ".kpi-val": { textContent: "Sem cadastro" },
+        },
+      }),
+      makeNode("kpi-box", "Renda per capitaR$ 500,00", {
+        children: {
+          ".kpi-label": { textContent: "Renda per capita" },
+          ".kpi-val": { textContent: "R$ 500,00" },
+        },
+      }),
+      makeNode("offer-item", "Informática SP", {
+        children: {
+          "h4": { textContent: "Técnico em Informática" },
+          ".offer-meta": { textContent: "ETEC São Paulo · SP" },
+          _badges: [{ textContent: "Estadual" }, { textContent: "1200h" }],
+        },
+      }),
+      makeNode("kpi-box", "Ignorar", { inSkip: true }),
+    ];
+  },
+};
+const lines = report.extractResultLines(mockResult, {
+  includeHeader: false,
+  skipBoilerplate: true,
+});
+assert.deepEqual(lines, [
+  "Renda per capita: R$ 500,00",
+  "Técnico em Informática — ETEC São Paulo · SP (Estadual · 1200h)",
+]);
+
+// 4. share-card supports subtitle, compact competencia, word-safe wrapping & boilerplate filtering
+const built = card.buildSafeCardPayload({
+  siteId: "direitos",
+  slug: "rescisao",
+  title: "Rescisão CLT",
+  subtitle: "Dispensa sem justa causa · 24 meses",
+  competencia: "26/Out/2026+ (Vigente — Dec. 13.120 + ANAC 813 + MED 2.0)",
+  highlights: [
+    "Privacidade: Sem cadastro",
+    "Total estimado: R$ 8.420,50",
+  ],
+  legalBasis: "CLT arts. 477 e 487; Lei nº 12.506/2011.",
+});
+assert.equal(built.ok, true);
+assert.equal(built.payload.subtitle, "Dispensa sem justa causa · 24 meses");
+assert.equal(built.payload.competencia, "26/Out/2026+");
+assert.deepEqual(built.payload.highlights, ["Total estimado: R$ 8.420,50"]);
+assert.equal(built.payload.routeLabel, "vstiago.github.io/direitos-br/rescisao/");
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+

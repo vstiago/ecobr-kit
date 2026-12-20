@@ -1,4 +1,8 @@
-/* Ecossistema Aberto BR — Shared UI primitives (Micro-Bar, Dialog, ⌘K Palette, Compare A×B) */
+/* Ecossistema Aberto BR — Shared UI primitives (Micro-Bar, Layout Shell, Dialog, ⌘K Palette, Compare A×B) */
+
+[hidden] {
+  display: none !important;
+}
 
 .eco-microbar {
   background: var(--bg-subtle);
@@ -23,6 +27,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.32rem;
+  min-width: 0;
 }
 
 .eco-pill {
@@ -37,6 +42,8 @@
   text-decoration: none;
   font-weight: 600;
   line-height: 1.2;
+  white-space: nowrap;
+  flex: 0 0 auto;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
@@ -58,6 +65,32 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.32rem;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 680px) {
+  .eco-microbar-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+
+  .eco-microbar-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+    padding-bottom: 1px;
+  }
+
+  .eco-microbar-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .eco-microbar-utils {
+    justify-content: flex-end;
+  }
 }
 
 .eco-util-btn {
@@ -323,16 +356,168 @@ dialog.eco-cmd-dialog::backdrop {
   color: var(--ink-secondary);
 }
 
-/* Standardized portal container & footer directory (mei-br reference layout) */
+/* Standardized portal layout shell & footer directory */
 .eco-wrap {
   max-width: var(--eco-container-max, 1120px);
   margin: 0 auto;
   padding-inline: var(--eco-container-pad, 1.25rem);
 }
 
+.eco-site-header {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 0;
+}
+
+.eco-header-inner {
+  padding-block: 0.9rem;
+}
+
+.eco-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+
+.eco-brand-block {
+  flex: 1 1 460px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.eco-brand-link {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  color: inherit;
+  text-decoration: none;
+  max-width: 100%;
+}
+
+.eco-brand-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+}
+
+.eco-header-controls {
+  flex: 0 1 320px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.eco-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.eco-section-status {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.eco-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  margin-bottom: 0.85rem;
+}
+
+.eco-search-wrap input[type="search"] {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
+details.eco-triage {
+  margin: 0 0 0.9rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+details.eco-triage > summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  padding: 0.72rem 0.95rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+details.eco-triage > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.eco-triage > summary:hover,
+details.eco-triage > summary:focus-visible {
+  background: var(--bg-subtle);
+}
+
+.eco-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  padding: 0.55rem 0.75rem;
+  margin: 0 0 1.15rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.eco-filter-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.eco-filter-divider {
+  width: 1px;
+  align-self: stretch;
+  min-height: 22px;
+  background: var(--border-hairline);
+}
+
+@media (max-width: 720px) {
+  .eco-header-controls {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .eco-filter-divider {
+    display: none;
+  }
+}
+
 .eco-footer {
+  background: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
-  padding: 1.4rem 0 2.2rem;
+  padding: 1.5rem 0 2.25rem;
   font-size: 0.84rem;
   color: var(--ink-secondary);
 }
