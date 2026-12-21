@@ -1,6 +1,6 @@
 # ecobr-kit
 
-Kit compartilhado do **Ecossistema Aberto BR** (`vstiago.github.io`, `direitos-br`, `mei-br`, `estudante-br` e `atlas-risco-br`): sistema de design acessível, módulos JS 100% offline/sem cadastro, registro canônico de portais e utilitários Python para build estático de PWAs.
+Kit compartilhado do **Ecossistema Aberto BR** (`vstiago.github.io`, `direitos-br`, `mei-br`, `estudante-br`, `saude-br` e `atlas-risco-br`): sistema de design acessível, módulos JS 100% offline/sem cadastro, registro canônico de portais e utilitários Python para build estático de PWAs.
 
 ## Garantias de Arquitetura e Privacidade
 
@@ -16,10 +16,10 @@ Adicione ao `pyproject.toml` do repositório consumidor (fixando uma tag SemVer)
 ```toml
 [dependency-groups]
 web = [
-  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.4",
+  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.3",
 ]
 dev = [
-  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.1.4",
+  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.3",
 ]
 ```
 
@@ -50,7 +50,7 @@ uv run ecobr-kit registry
 - `js/qrcode.js`: encoder ISO/IEC 18004 puro (modo Byte, ECC-L, versões 1–20).
 - `js/pii-guard.js`, `js/decimal-math.js`, `js/share-state-core.js`, `js/share-card.js`, `js/report-core.js`, `js/shared-state-core.js`, `js/compare-core.js`, `js/webmcp-core.js`.
 - `js/sw-runtime.js`: runtime de Service Worker com exigência explícita de `cachePrefix` único por aplicativo para não apagar caches de repositórios irmãos sob o mesmo domínio `vstiago.github.io`.
-- `registry/ecosystem.json`: catálogo único de URLs, versões, contagens de ferramentas/módulos e metadados MCP dos 5 portais.
+- `registry/ecosystem.json`: catálogo único de URLs, versões, contagens de ferramentas/módulos e metadados MCP do hub central e dos 5 portais temáticos.
 
 ## API Python (`ecobr_kit`)
 

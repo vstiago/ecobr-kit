@@ -23,8 +23,8 @@ def test_registry_loads_all_six_sites() -> None:
         "direitos",
         "mei",
         "estudante",
-        "atlas",
         "saude",
+        "atlas",
     ]
     mei = get_site("mei")
     assert mei.version == "0.11.0"
@@ -36,13 +36,13 @@ def test_registry_loads_all_six_sites() -> None:
     direitos = get_site("direitos")
     assert direitos.version == "0.25.0"
     assert direitos.modules_count == 46
+    saude = get_site("saude")
+    assert saude.version == "0.3.0"
+    assert saude.modules_count == 7
+    assert saude.accent_light == "#b4233d"
     atlas = get_site("atlas")
     assert atlas.version == "0.2.1"
     assert atlas.modules_count == 5573
-    saude = get_site("saude")
-    assert saude.version == "0.1.0"
-    assert saude.modules_count == 6
-    assert saude.accent_light == "#b4233d"
 
     with pytest.raises(KeyError):
         get_site("inexistente")
