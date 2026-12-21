@@ -1059,4 +1059,3 @@ assert.equal(built.payload.routeLabel, "vstiago.github.io/direitos-br/rescisao/"
         text=True,
     )
     assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
-
