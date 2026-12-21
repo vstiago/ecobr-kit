@@ -15,10 +15,17 @@ from ecobr_kit import (
 from ecobr_kit.cli import main
 
 
-def test_registry_loads_all_five_sites() -> None:
+def test_registry_loads_all_six_sites() -> None:
     reg = load_ecosystem_registry()
     assert reg.schema_version == "1.0.0"
-    assert [s.id for s in reg.sites] == ["portal", "direitos", "mei", "estudante", "atlas"]
+    assert [s.id for s in reg.sites] == [
+        "portal",
+        "direitos",
+        "mei",
+        "estudante",
+        "atlas",
+        "saude",
+    ]
     mei = get_site("mei")
     assert mei.version == "0.11.0"
     assert mei.modules_count == 26
@@ -32,6 +39,10 @@ def test_registry_loads_all_five_sites() -> None:
     atlas = get_site("atlas")
     assert atlas.version == "0.2.1"
     assert atlas.modules_count == 5573
+    saude = get_site("saude")
+    assert saude.version == "0.1.0"
+    assert saude.modules_count == 6
+    assert saude.accent_light == "#b4233d"
 
     with pytest.raises(KeyError):
         get_site("inexistente")

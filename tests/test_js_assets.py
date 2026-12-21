@@ -35,7 +35,7 @@ const registry = JSON.parse(
 );
 
 // 1. ecosystem.json invariants
-assert.equal(registry.sites.length, 5);
+assert.equal(registry.sites.length, 6);
 for (const s of registry.sites) {
   assert.ok(s.id && s.url.startsWith("https://") && s.repoUrl.startsWith("https://"));
 }
@@ -148,7 +148,7 @@ const shell = await import(path.join(jsDir, "eco-shell.js"));
     doc: mockDoc,
   });
   const nav = host.children[0].children[0];
-  assert.equal(nav.children.length, 6);
+  assert.equal(nav.children.length, 7);
   const meiPill = nav.children.find((a) => a.href.includes("/mei-br/"));
   assert.equal(meiPill.getAttribute("aria-current"), "page");
   assert.equal(meiPill.getAttribute("target"), null);
@@ -1059,4 +1059,3 @@ assert.equal(built.payload.routeLabel, "vstiago.github.io/direitos-br/rescisao/"
         text=True,
     )
     assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
-
