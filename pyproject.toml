@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ecobr-kit"
-version = "0.2.5"
+version = "0.2.6"
 description = "Shared design system, offline web primitives, ecosystem registry, and static PWA build toolkit for Ecossistema Aberto BR."
 readme = "README.md"
 requires-python = ">=3.12"
