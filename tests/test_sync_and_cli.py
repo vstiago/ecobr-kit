@@ -15,7 +15,7 @@ from ecobr_kit import (
 from ecobr_kit.cli import main
 
 
-def test_registry_loads_all_six_sites() -> None:
+def test_registry_loads_all_seven_sites() -> None:
     reg = load_ecosystem_registry()
     assert reg.schema_version == "1.0.0"
     assert [s.id for s in reg.sites] == [
@@ -24,6 +24,7 @@ def test_registry_loads_all_six_sites() -> None:
         "mei",
         "estudante",
         "saude",
+        "campo",
         "atlas",
     ]
     mei = get_site("mei")
@@ -40,6 +41,11 @@ def test_registry_loads_all_six_sites() -> None:
     assert saude.version == "0.9.0"
     assert saude.modules_count == 32
     assert saude.accent_light == "#b4233d"
+    campo = get_site("campo")
+    assert campo.version == "0.1.0"
+    assert campo.modules_count == 6
+    assert campo.mcp_tools_count == 9
+    assert campo.accent_light == "#8a5a12"
     atlas = get_site("atlas")
     assert atlas.version == "0.2.1"
     assert atlas.modules_count == 5573

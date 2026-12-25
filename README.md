@@ -1,6 +1,6 @@
 # ecobr-kit
 
-Kit compartilhado do **Ecossistema Aberto BR** (`vstiago.github.io`, `direitos-br`, `mei-br`, `estudante-br`, `saude-br` e `atlas-risco-br`): sistema de design acessível, módulos JS 100% offline/sem cadastro, registro canônico de portais e utilitários Python para build estático de PWAs.
+Kit compartilhado do **Ecossistema Aberto BR** (`vstiago.github.io`, `direitos-br`, `mei-br`, `estudante-br`, `saude-br`, `campo-br` e `atlas-risco-br`): sistema de design acessível, módulos JS 100% offline/sem cadastro, registro canônico de portais e utilitários Python para build estático de PWAs.
 
 ## Garantias de Arquitetura e Privacidade
 
@@ -16,10 +16,10 @@ Adicione ao `pyproject.toml` do repositório consumidor (fixando uma tag SemVer)
 ```toml
 [dependency-groups]
 web = [
-  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.5",
+  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.6",
 ]
 dev = [
-  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.5",
+  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.2.6",
 ]
 ```
 
