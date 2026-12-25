@@ -37,8 +37,8 @@ def test_registry_loads_all_six_sites() -> None:
     assert direitos.version == "0.25.0"
     assert direitos.modules_count == 46
     saude = get_site("saude")
-    assert saude.version == "0.3.0"
-    assert saude.modules_count == 7
+    assert saude.version == "0.9.0"
+    assert saude.modules_count == 32
     assert saude.accent_light == "#b4233d"
     atlas = get_site("atlas")
     assert atlas.version == "0.2.1"
