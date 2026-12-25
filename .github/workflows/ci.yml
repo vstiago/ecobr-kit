@@ -42,6 +42,9 @@ jobs:
       - name: Check JS syntax with Node
         run: find src/ecobr_kit/assets/js -name '*.js' -print0 | xargs -0 -n1 node --check
 
+      - name: Typecheck JS assets with TypeScript (JSDoc)
+        run: npx --yes -p typescript@5.8.3 tsc -p jsconfig.json --noEmit
+
       - name: Pytest suite
         run: uv run pytest -v
 
