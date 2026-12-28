@@ -1059,3 +1059,219 @@ assert.equal(built.payload.routeLabel, "vstiago.github.io/direitos-br/rescisao/"
         text=True,
     )
     assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+
+
+def test_report_core_ics_rfc5545_extensions() -> None:
+    node = shutil.which("node")
+    assert node is not None
+
+    script = r"""
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const jsDir = process.argv[2];
+const report = await import(pathToFileURL(path.join(jsDir, "report-core.js")).href);
+const enc = new TextEncoder();
+
+// 1. Default output remains byte-for-byte backwards-compatible
+const defaultIcs = report.buildIcsCalendar({
+  events: [
+    {
+      uid: "ev-1@ecobr",
+      dateCompact: "20270120",
+      dateEndCompact: "20270121",
+      summary: "Vencimento DAS, Janeiro; MEI",
+      description: "Linha 1\nLinha 2\\fim",
+    },
+  ],
+});
+assert.equal(
+  defaultIcs,
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Ecossistema Aberto BR//Agenda Offline//PT",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Agenda Cívica",
+    "BEGIN:VEVENT",
+    "UID:ev-1@ecobr",
+    "DTSTAMP:20261215T000000Z",
+    "DTSTART;VALUE=DATE:20270120",
+    "DTEND;VALUE=DATE:20270121",
+    "SUMMARY:Vencimento DAS\\, Janeiro\\; MEI",
+    "DESCRIPTION:Linha 1\\nLinha 2\\\\fim",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n"),
+);
+
+// 2. escapeIcsText default vs escapeNewlines: false (including lone CR)
+assert.equal(report.escapeIcsText("A\r\nB\nC\rD,E;F\\G"), "A\\nB\\nC\\nD\\,E\\;F\\\\G");
+assert.equal(
+  report.escapeIcsText("A\r\nB\nC\rD,E;F\\G", { escapeNewlines: false }),
+  "A B C D\\,E\\;F\\\\G",
+);
+
+// 3. calName: null/"" and includeMethod: false, plus RRULE, CATEGORIES, STATUS, extraLines, VALARM
+const fullIcs = report.buildIcsCalendar({
+  calName: null,
+  includeMethod: false,
+  escapeNewlines: false,
+  events: [
+    {
+      uid: "das-rec@ecobr",
+      dateCompact: "20270120\r\nX-BAD:1",
+      rrule: "FREQ=MONTHLY;BYMONTHDAY=20\r\nSUMMARY:EVIL",
+      summary: "DAS Mensal",
+      description: "Primeira linha\r\nSegunda linha",
+      categories: "MEI,Tributos;2027",
+      status: "CONFIRMED\nX-INJ:2",
+      extraLines: ["", "   ", "\r\n", "TRANSP:TRANSPARENT\r\nLOCATION:NA"],
+      alarms: [
+        { trigger: "-P3D\r\nBAD:1", description: "Faltam 3 dias\nconferir guia" },
+        { trigger: "-P1D", action: "DISPLAY\r\n", description: "Vence amanhã" },
+        { trigger: "\r\n", description: "Ignorar trigger vazio" },
+        { trigger: "-P2D", description: "" },
+        { trigger: "", description: "Ignorar sem trigger" },
+      ],
+    },
+  ],
+});
+assert.ok(!fullIcs.includes("METHOD:PUBLISH"));
+assert.ok(!fullIcs.includes("X-WR-CALNAME:"));
+assert.ok(fullIcs.includes("DTSTART;VALUE=DATE:20270120X-BAD:1\r\n"));
+assert.ok(fullIcs.includes("RRULE:FREQ=MONTHLY;BYMONTHDAY=20SUMMARY:EVIL\r\n"));
+assert.ok(fullIcs.includes("DESCRIPTION:Primeira linha Segunda linha\r\n"));
+assert.ok(fullIcs.includes("CATEGORIES:MEI,Tributos\\;2027\r\n"));
+assert.ok(fullIcs.includes("STATUS:CONFIRMEDX-INJ:2\r\n"));
+assert.ok(fullIcs.includes("TRANSP:TRANSPARENTLOCATION:NA\r\n"));
+assert.ok(!fullIcs.includes("\r\nSUMMARY:EVIL"));
+assert.ok(!fullIcs.includes("\r\nX-BAD:1"));
+assert.ok(!fullIcs.includes("\r\nX-INJ:2"));
+assert.ok(!fullIcs.includes("\r\nBAD:1"));
+assert.ok(!fullIcs.includes("\r\nLOCATION:NA"));
+assert.equal((fullIcs.match(/BEGIN:VALARM/g) || []).length, 2);
+assert.ok(
+  fullIcs.includes(
+    [
+      "BEGIN:VALARM",
+      "TRIGGER:-P3DBAD:1",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Faltam 3 dias conferir guia",
+      "END:VALARM",
+    ].join("\r\n"),
+  ),
+);
+assert.ok(
+  fullIcs.includes(
+    [
+      "BEGIN:VALARM",
+      "TRIGGER:-P1D",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Vence amanhã",
+      "END:VALARM",
+    ].join("\r\n"),
+  ),
+);
+
+const emptyCalNameIcs = report.buildIcsCalendar({ calName: "" });
+assert.ok(!emptyCalNameIcs.includes("X-WR-CALNAME:"));
+
+// 3b. CATEGORIES array, whitespace-trimmed string, and empty/whitespace omission
+const catCasesIcs = report.buildIcsCalendar({
+  events: [
+    {
+      uid: "cat-arr@ecobr",
+      dateCompact: "20270201",
+      summary: "Array",
+      categories: ["MEI, ME", "Tributos;2027", "  "],
+    },
+    {
+      uid: "cat-trim@ecobr",
+      dateCompact: "20270202",
+      summary: "Trim",
+      categories: " MEI , , Tributos ",
+    },
+    {
+      uid: "cat-empty-str@ecobr",
+      dateCompact: "20270203",
+      summary: "EmptyStr",
+      categories: "  ,  ",
+    },
+    {
+      uid: "cat-empty-arr@ecobr",
+      dateCompact: "20270204",
+      summary: "EmptyArr",
+      categories: ["", "   "],
+    },
+  ],
+});
+assert.ok(catCasesIcs.includes("CATEGORIES:MEI\\, ME,Tributos\\;2027\r\n"));
+assert.ok(catCasesIcs.includes("CATEGORIES:MEI,Tributos\r\n"));
+assert.equal((catCasesIcs.match(/^CATEGORIES:/gm) || []).length, 2);
+
+// 4. UTF-8 multibyte foldIcsLine (PT-BR accented characters + 4-byte emoji) and maxOctets guard
+assert.equal(report.foldIcsLine(""), "");
+assert.throws(() => report.foldIcsLine("abc", 1), RangeError);
+assert.throws(() => report.foldIcsLine("abc", 0), RangeError);
+assert.throws(() => report.foldIcsLine("abc", NaN), RangeError);
+
+const sample =
+  "DESCRIPTION:Atenção à renovação do LME/CEAF em saúde pública 🩺📋 " +
+  "com verificação completa de documentos!";
+const folded = report.foldIcsLine(sample, 75);
+const physicalLines = folded.split("\r\n");
+assert.ok(physicalLines.length >= 2);
+for (let i = 0; i < physicalLines.length; i += 1) {
+  const line = physicalLines[i];
+  assert.ok(
+    enc.encode(line).length <= 75,
+    `Linha ${i} excedeu 75 octetos: ${enc.encode(line).length} (${line})`,
+  );
+  if (i > 0) assert.ok(line.startsWith(" "), `Linha ${i} sem espaço inicial`);
+}
+// Unfolding reconstructs exact Unicode string with intact accents and emojis
+const unfolded = physicalLines.map((l, i) => (i === 0 ? l : l.slice(1))).join("");
+assert.equal(unfolded, sample);
+
+// Small octet boundary with emoji never splits surrogate pair or loops infinitely
+const emojiFolded = report.foldIcsLine("a😀bçc", 4);
+const emojiLines = emojiFolded.split("\r\n");
+assert.equal(emojiLines.map((l, i) => (i === 0 ? l : l.slice(1))).join(""), "a😀bçc");
+assert.ok(!emojiFolded.includes("\uFFFD"));
+
+const emojiFive = report.foldIcsLine("a😀bçc", 5);
+for (const line of emojiFive.split("\r\n")) {
+  assert.ok(enc.encode(line).length <= 5, `Linha > 5 octetos: ${line}`);
+}
+assert.equal(emojiFive.split("\r\n").map((l, i) => (i === 0 ? l : l.slice(1))).join(""), "a😀bçc");
+
+// 5. buildIcsCalendar with foldLines: true folds every physical line <= 75 UTF-8 octets
+const foldedCal = report.buildIcsCalendar({
+  foldLines: true,
+  events: [
+    {
+      uid: "lme-1@saude-br",
+      dateCompact: "20270315",
+      summary: "Ação de renovação e conferência obrigatória no CEAF — aviso preventivo 🩺",
+      description:
+        "Lembrete administrativo anônimo: verificação de documentação e prazos de renovação " +
+        "da autorização em saúde pública 🩺📋 sem dados pessoais.",
+    },
+  ],
+});
+assert.ok(foldedCal.endsWith("\r\n"));
+for (const line of foldedCal.slice(0, -2).split("\r\n")) {
+  assert.ok(enc.encode(line).length <= 75, `Linha ICS > 75 octetos: ${line}`);
+}
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"

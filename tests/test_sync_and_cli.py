@@ -28,13 +28,14 @@ def test_registry_loads_all_seven_sites() -> None:
         "atlas",
     ]
     mei = get_site("mei")
-    assert mei.version == "0.12.0"
+    assert mei.version == "0.13.0"
     assert mei.modules_count == 28
     assert mei.mcp_tools_count == 28
     assert mei.accent_light == "#0f6b6e"
     estudante = get_site("estudante")
-    assert estudante.version == "0.13.0"
-    assert estudante.modules_count == 27
+    assert estudante.version == "0.14.0"
+    assert estudante.modules_count == 28
+    assert estudante.mcp_tools_count == 41
     direitos = get_site("direitos")
     assert direitos.version == "0.25.0"
     assert direitos.modules_count == 46

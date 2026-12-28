@@ -14,6 +14,19 @@ from ecobr_kit.sync import PROFILES, sync_web_assets
 from ecobr_kit.versions import VersionCheckConfig, check_project_versions
 
 
+def _parse_extra_regex_args(items: Sequence[str]) -> tuple[dict[str, str] | None, str | None]:
+    checks: dict[str, str] = {}
+    for raw in items:
+        if "=" not in raw:
+            return None, f"Valor inválido para --extra-regex (esperado REL_PATH=PATTERN): {raw!r}"
+        rel_path, pattern = raw.split("=", 1)
+        rel_path = rel_path.strip()
+        if not rel_path or not pattern.strip():
+            return None, f"Valor inválido para --extra-regex (caminho ou padrão vazio): {raw!r}"
+        checks[rel_path] = pattern
+    return checks, None
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ecobr-kit",
@@ -55,10 +68,34 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("check-versions", help="Verifica sincronia de versões do projeto.")
     p_ver.add_argument("--root", type=Path, default=Path("."), help="Raiz do repositório.")
     p_ver.add_argument("--init-file", default=None, help="Caminho relativo de __init__.py.")
+    p_ver.add_argument("--mcp-server", default=None, help="Caminho relativo do servidor MCP.")
     p_ver.add_argument("--sw-js", default=None, help="Caminho relativo de sw.js.")
     p_ver.add_argument("--sw-cache-prefix", default=None, help="Prefixo esperado no sw.js.")
     p_ver.add_argument("--index-html", default=None, help="Caminho relativo de index.html.")
     p_ver.add_argument("--expected-mcp-name", default=None, help="Nome esperado em server.json.")
+    p_ver.add_argument("--glama-json", default=None, help="Caminho relativo de glama.json.")
+    p_ver.add_argument(
+        "--expected-maintainer",
+        default=None,
+        help="Mantenedor esperado em glama.json (padrão: vstiago).",
+    )
+    p_ver.add_argument(
+        "--readme",
+        default=None,
+        help="Caminho relativo do README (padrão: README.md).",
+    )
+    p_ver.add_argument(
+        "--require-mcp-name-in-readme",
+        action="store_true",
+        help="Exige marcador mcp-name no README.",
+    )
+    p_ver.add_argument(
+        "--extra-regex",
+        action="append",
+        default=[],
+        metavar="REL_PATH=PATTERN",
+        help="Checagem regex adicional (grupo 1 deve igualar a versão).",
+    )
     p_ver.add_argument("--no-server-json", action="store_true", help="Ignora server.json.")
 
     p_reg = sub.add_parser("registry", help="Exibe o registro ecosystem.json em JSON.")
@@ -116,14 +153,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "check-versions":
+        extra_checks, parse_err = _parse_extra_regex_args(args.extra_regex)
+        if parse_err is not None or extra_checks is None:
+            print(f"[ERROR] {parse_err}", file=sys.stderr)
+            return 2
         ver_cfg = VersionCheckConfig(
             root=args.root,
             init_file_rel=args.init_file,
+            mcp_server_rel=args.mcp_server,
             sw_js_rel=args.sw_js,
             sw_cache_prefix=args.sw_cache_prefix,
             index_html_rel=args.index_html,
             expected_mcp_name=args.expected_mcp_name,
+            glama_json_rel=args.glama_json,
+            expected_maintainer=(
+                args.expected_maintainer if args.expected_maintainer is not None else "vstiago"
+            ),
+            readme_rel=args.readme if args.readme is not None else "README.md",
+            require_mcp_name_in_readme=args.require_mcp_name_in_readme,
             server_json_rel=None if args.no_server_json else "server.json",
+            extra_regex_checks=extra_checks,
         )
         errs = check_project_versions(ver_cfg)
         if errs:
