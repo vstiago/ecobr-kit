@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ecobr_kit import VersionCheckConfig, WebAuditConfig, audit_web_dir, check_project_versions
 from ecobr_kit.cli import main
 
@@ -357,3 +359,107 @@ def test_wave3_r3_non_dict_json_guards(tmp_path: Path) -> None:
         )
     )
     assert any("ausente em maintainers" in e for e in errs_null)
+
+
+def test_cli_check_versions_full_config_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "cli_proj"
+    (root / "src" / "pkg").mkdir(parents=True)
+    _create_clean_web_dir(root / "web", prefix="pkg-")
+    (root / "pyproject.toml").write_text('[project]\nname="pkg"\nversion="1.2.3"\n', "utf-8")
+    (root / "src" / "pkg" / "__init__.py").write_text('__version__ = "1.2.3"\n', "utf-8")
+    (root / "src" / "pkg" / "mcp_server.py").write_text(
+        'srv = Server("pkg", version="1.2.3")\n', "utf-8"
+    )
+    (root / "server.json").write_text(
+        json.dumps(
+            {
+                "name": "io.github.vstiago/pkg",
+                "description": "Ferramenta determinística offline.",
+                "version": "1.2.3",
+                "packages": [{"version": "1.2.3"}],
+            }
+        ),
+        "utf-8",
+    )
+    (root / "glama.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": ["alice"],
+            }
+        ),
+        "utf-8",
+    )
+    (root / "DOCS.md").write_text(
+        "# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\nrelease=1.2.3\n",
+        "utf-8",
+    )
+
+    base_args = [
+        "check-versions",
+        "--root",
+        str(root),
+        "--init-file",
+        "src/pkg/__init__.py",
+        "--mcp-server",
+        "src/pkg/mcp_server.py",
+        "--expected-mcp-name",
+        "io.github.vstiago/pkg",
+        "--glama-json",
+        "glama.json",
+        "--expected-maintainer",
+        "alice",
+        "--readme",
+        "DOCS.md",
+        "--require-mcp-name-in-readme",
+        "--index-html",
+        "web/index.html",
+        "--sw-js",
+        "web/sw.js",
+        "--sw-cache-prefix",
+        "pkg-",
+        "--extra-regex",
+        "DOCS.md=release=([0-9.]+)",
+    ]
+    assert main(base_args) == 0
+
+    # Pattern mismatch on --extra-regex (including splitting on the first '=' only)
+    (root / "DOCS.md").write_text(
+        "# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\nrelease=9.9.9\n",
+        "utf-8",
+    )
+    capsys.readouterr()
+    assert main(base_args) == 1
+    assert "9.9.9" in capsys.readouterr().err
+
+    # Maintainer mismatch & default maintainer ("vstiago") when flag omitted
+    (root / "DOCS.md").write_text(
+        "# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\nrelease=1.2.3\n",
+        "utf-8",
+    )
+    assert main([a for a in base_args if a not in {"--expected-maintainer", "alice"}]) == 1
+    assert "vstiago" in capsys.readouterr().err
+
+    # Missing mcp-name marker in custom readme
+    (root / "DOCS.md").write_text("# pkg\nrelease=1.2.3\n", "utf-8")
+    assert main(base_args) == 1
+    assert "mcp-name" in capsys.readouterr().err
+
+    # MCP server version mismatch
+    (root / "DOCS.md").write_text(
+        "# pkg\n<!-- mcp-name: io.github.vstiago/pkg -->\nrelease=1.2.3\n",
+        "utf-8",
+    )
+    (root / "src" / "pkg" / "mcp_server.py").write_text(
+        'srv = Server("pkg", version="0.1.0")\n', "utf-8"
+    )
+    assert main(base_args) == 1
+    assert "mcp_server.py" in capsys.readouterr().err
+
+    # Malformed --extra-regex inputs exit with code 2 and clear stderr message
+    for bad in ["no-equals-sign", "=([0-9.]+)", "DOCS.md=", "   =([0-9.]+)", "DOCS.md=   "]:
+        capsys.readouterr()
+        assert main(["check-versions", "--root", str(root), "--extra-regex", bad]) == 2
+        assert "--extra-regex" in capsys.readouterr().err
