@@ -37,7 +37,7 @@ import { createQrSvgElement } from "./qrcode.js";
  * @property {string} [description]
  * @property {string} [dtStamp]
  * @property {string} [rrule]
- * @property {string} [categories]
+ * @property {string | string[]} [categories]
  * @property {string} [status]
  * @property {IcsAlarmInput[]} [alarms]
  * @property {string[]} [extraLines]
@@ -556,8 +556,17 @@ export function buildIcsCalendar({
     if (ev.description) {
       lines.push(`DESCRIPTION:${esc(ev.description)}`);
     }
-    if (ev.categories) {
-      lines.push(`CATEGORIES:${esc(ev.categories)}`);
+    if (ev.categories !== undefined && ev.categories !== null) {
+      const rawItems = Array.isArray(ev.categories)
+        ? ev.categories
+        : String(ev.categories).split(",");
+      const formattedCategories = rawItems
+        .map((item) => String(item ?? "").trim())
+        .filter(Boolean)
+        .map((item) => esc(item));
+      if (formattedCategories.length > 0) {
+        lines.push(`CATEGORIES:${formattedCategories.join(",")}`);
+      }
     }
     if (ev.status) {
       const cleanStatus = sanitizeSingleLine(ev.status);

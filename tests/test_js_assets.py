@@ -1145,7 +1145,7 @@ assert.ok(!fullIcs.includes("X-WR-CALNAME:"));
 assert.ok(fullIcs.includes("DTSTART;VALUE=DATE:20270120X-BAD:1\r\n"));
 assert.ok(fullIcs.includes("RRULE:FREQ=MONTHLY;BYMONTHDAY=20SUMMARY:EVIL\r\n"));
 assert.ok(fullIcs.includes("DESCRIPTION:Primeira linha Segunda linha\r\n"));
-assert.ok(fullIcs.includes("CATEGORIES:MEI\\,Tributos\\;2027\r\n"));
+assert.ok(fullIcs.includes("CATEGORIES:MEI,Tributos\\;2027\r\n"));
 assert.ok(fullIcs.includes("STATUS:CONFIRMEDX-INJ:2\r\n"));
 assert.ok(fullIcs.includes("TRANSP:TRANSPARENTLOCATION:NA\r\n"));
 assert.ok(!fullIcs.includes("\r\nSUMMARY:EVIL"));
@@ -1179,6 +1179,39 @@ assert.ok(
 
 const emptyCalNameIcs = report.buildIcsCalendar({ calName: "" });
 assert.ok(!emptyCalNameIcs.includes("X-WR-CALNAME:"));
+
+// 3b. CATEGORIES array, whitespace-trimmed string, and empty/whitespace omission
+const catCasesIcs = report.buildIcsCalendar({
+  events: [
+    {
+      uid: "cat-arr@ecobr",
+      dateCompact: "20270201",
+      summary: "Array",
+      categories: ["MEI, ME", "Tributos;2027", "  "],
+    },
+    {
+      uid: "cat-trim@ecobr",
+      dateCompact: "20270202",
+      summary: "Trim",
+      categories: " MEI , , Tributos ",
+    },
+    {
+      uid: "cat-empty-str@ecobr",
+      dateCompact: "20270203",
+      summary: "EmptyStr",
+      categories: "  ,  ",
+    },
+    {
+      uid: "cat-empty-arr@ecobr",
+      dateCompact: "20270204",
+      summary: "EmptyArr",
+      categories: ["", "   "],
+    },
+  ],
+});
+assert.ok(catCasesIcs.includes("CATEGORIES:MEI\\, ME,Tributos\\;2027\r\n"));
+assert.ok(catCasesIcs.includes("CATEGORIES:MEI,Tributos\r\n"));
+assert.equal((catCasesIcs.match(/^CATEGORIES:/gm) || []).length, 2);
 
 // 4. UTF-8 multibyte foldIcsLine (PT-BR accented characters + 4-byte emoji) and maxOctets guard
 assert.equal(report.foldIcsLine(""), "");
