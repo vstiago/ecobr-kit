@@ -33,6 +33,10 @@ on:
       offline-env:
         type: boolean
         default: false
+      offline-env-var:
+        description: "Nome da variável de ambiente exportada como 1 quando offline-env for true."
+        type: string
+        default: "ATLAS_RISCO_OFFLINE"
       extra-check-command:
         description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
         type: string
@@ -114,14 +118,18 @@ jobs:
         env:
           PYTEST_ARGS: ${{ inputs.pytest-args }}
           OFFLINE_FLAG: ${{ inputs.offline-env }}
+          OFFLINE_ENV_VAR: ${{ inputs.offline-env-var }}
         run: |
           set -euo pipefail
           read -r -a pytest_args <<< "$PYTEST_ARGS"
           if [ "$OFFLINE_FLAG" = "true" ]; then
-            ATLAS_RISCO_OFFLINE=1 uv run pytest "${pytest_args[@]}"
-          else
-            uv run pytest "${pytest_args[@]}"
+            if ! [[ "$OFFLINE_ENV_VAR" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+              echo "::error::offline-env-var inválido: esperado ^[A-Z][A-Z0-9_]*$" >&2
+              exit 2
+            fi
+            export "${OFFLINE_ENV_VAR}=1"
           fi
+          uv run pytest "${pytest_args[@]}"
 
       - name: Smoke checks
         if: inputs.smoke-command != ''
