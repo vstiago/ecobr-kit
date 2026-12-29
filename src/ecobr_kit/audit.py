@@ -459,7 +459,8 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                     if not norm_req:
                         continue
                     is_bypassed = any(
-                        norm_req == bp or (bp.endswith("/") and norm_req.startswith(bp))
+                        norm_req == bp
+                        or (bp.endswith("/") and (norm_req.startswith(bp) or f"{norm_req}/" == bp))
                         for bp in declared_bypasses
                     )
                     if not is_bypassed:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,8 +15,10 @@ from ecobr_kit.sync import PROFILES, sync_web_assets
 from ecobr_kit.versions import VersionCheckConfig, check_project_versions
 
 
-def _parse_extra_regex_args(items: Sequence[str]) -> tuple[dict[str, str] | None, str | None]:
-    checks: dict[str, str] = {}
+def _parse_extra_regex_args(
+    items: Sequence[str],
+) -> tuple[dict[str, tuple[str, ...]] | None, str | None]:
+    checks: dict[str, list[str]] = {}
     for raw in items:
         if "=" not in raw:
             return None, f"Valor inválido para --extra-regex (esperado REL_PATH=PATTERN): {raw!r}"
@@ -23,8 +26,17 @@ def _parse_extra_regex_args(items: Sequence[str]) -> tuple[dict[str, str] | None
         rel_path = rel_path.strip()
         if not rel_path or not pattern.strip():
             return None, f"Valor inválido para --extra-regex (caminho ou padrão vazio): {raw!r}"
-        checks[rel_path] = pattern
-    return checks, None
+        try:
+            compiled = re.compile(pattern)
+        except re.error as exc:
+            return None, f"Regex inválida para --extra-regex ({rel_path!r}): {exc}"
+        if compiled.groups < 1:
+            return (
+                None,
+                f"Regex em --extra-regex deve conter ao menos 1 grupo de captura: {raw!r}",
+            )
+        checks.setdefault(rel_path, []).append(pattern)
+    return {path: tuple(patterns) for path, patterns in checks.items()}, None
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -74,6 +86,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ver = sub.add_parser("check-versions", help="Verifica sincronia de versões do projeto.")
     p_ver.add_argument("--root", type=Path, default=Path("."), help="Raiz do repositório.")
+    p_ver.add_argument(
+        "--pyproject",
+        default="pyproject.toml",
+        help="Caminho relativo de pyproject.toml (padrão: pyproject.toml).",
+    )
     p_ver.add_argument("--init-file", default=None, help="Caminho relativo de __init__.py.")
     p_ver.add_argument("--mcp-server", default=None, help="Caminho relativo do servidor MCP.")
     p_ver.add_argument("--sw-js", default=None, help="Caminho relativo de sw.js.")
@@ -167,6 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         ver_cfg = VersionCheckConfig(
             root=args.root,
+            pyproject_rel=args.pyproject,
             init_file_rel=args.init_file,
             mcp_server_rel=args.mcp_server,
             sw_js_rel=args.sw_js,

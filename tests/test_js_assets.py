@@ -1267,6 +1267,90 @@ assert.ok(foldedCal.endsWith("\r\n"));
 for (const line of foldedCal.slice(0, -2).split("\r\n")) {
   assert.ok(enc.encode(line).length <= 75, `Linha ICS > 75 octetos: ${line}`);
 }
+
+// 6. Exported cleanText & wrapCanvasText
+assert.equal(report.cleanText("  Olá \n\t  mundo  "), "Olá mundo");
+const fakeCtx = { measureText: (s) => ({ width: String(s).length * 10 }) };
+assert.deepEqual(report.wrapCanvasText(fakeCtx, "um dois tres quatro cinco", 100, 2), [
+  "um dois",
+  "tres...",
+]);
+assert.deepEqual(report.wrapCanvasText(fakeCtx, "   ", 100, 2), []);
+assert.deepEqual(report.wrapCanvasText(fakeCtx, "um dois", 100, 0), []);
+
+// 7. CRLF edge cases in ICS fields & direct foldIcsLine
+assert.equal(report.foldIcsLine("SUMMARY:Ok\r\nX-EVIL:1"), "SUMMARY:OkX-EVIL:1");
+const crlfEdgeIcs = report.buildIcsCalendar({
+  prodId: "-//Teste//\r\nX-BAD:1",
+  calName: "\r\n   \n",
+  dtStamp: "20261215T000000Z\r\nX-DT:1",
+  events: [
+    {
+      uid: "skip-date@ecobr",
+      dateCompact: "\r\n  ",
+      summary: "Ignorado",
+    },
+    {
+      uid: "edge@ecobr\r\nX-UID:1",
+      dateCompact: "20270601",
+      dateEndCompact: "\r\n ",
+      dtStamp: "\r\n",
+      summary: "Evento válido",
+      alarms: [
+        { trigger: "-P1D", description: "\r\n  ", action: "DISPLAY" },
+        { trigger: "-P2D", description: "Alerta ok", action: "\r\n" },
+        { trigger: "-P3D", description: "Linha 1\r\nLinha 2", action: "AUDIO\r\nX-ACT:1" },
+      ],
+    },
+  ],
+});
+assert.ok(!crlfEdgeIcs.includes("X-WR-CALNAME:"));
+assert.ok(!crlfEdgeIcs.includes("skip-date@ecobr"));
+assert.ok(!crlfEdgeIcs.includes("\r\nX-BAD:1"));
+assert.ok(!crlfEdgeIcs.includes("\r\nX-DT:1"));
+assert.ok(!crlfEdgeIcs.includes("\r\nX-UID:1"));
+assert.ok(!crlfEdgeIcs.includes("\r\nX-ACT:1"));
+assert.ok(crlfEdgeIcs.includes("DTSTAMP:20261215T000000ZX-DT:1\r\n"));
+assert.ok(!crlfEdgeIcs.includes("DTEND;VALUE=DATE:"));
+assert.ok(crlfEdgeIcs.includes("ACTION:DISPLAY\r\nDESCRIPTION:Alerta ok\r\n"));
+assert.ok(crlfEdgeIcs.includes("ACTION:AUDIOX-ACT:1\r\nDESCRIPTION:Linha 1\\nLinha 2\r\n"));
+
+// 8. Configurable maxParams / maxResults and titleSelector / legalSelector
+const customSummary = report.buildPlainTextSummary({
+  title: "Teste",
+  paramsLines: [
+    { label: "A", value: 1 },
+    { label: "B", value: 2 },
+    { label: "C", value: 3 },
+  ],
+  resultLines: ["R1", "R2", "R3"],
+  maxParams: 2,
+  maxResults: 1,
+});
+assert.ok(customSummary.includes("- A: 1"));
+assert.ok(customSummary.includes("- B: 2"));
+assert.ok(!customSummary.includes("- C: 3"));
+assert.ok(customSummary.includes("• R1"));
+assert.ok(!customSummary.includes("• R2"));
+
+const fakeResultEl = {
+  querySelector(sel) {
+    if (sel === ".sheet-header h2") return { textContent: "Título da Ficha" };
+    if (sel === ".program-legal") return { textContent: "Base legal Lei 123" };
+    return null;
+  },
+  querySelectorAll() {
+    return [{ tagName: "P", textContent: "Resultado principal", getAttribute: () => null }];
+  },
+  textContent: "fallback",
+};
+assert.deepEqual(
+  report.extractResultLines(fakeResultEl, {
+    titleSelector: ".sheet-header h2",
+    legalSelector: ".program-legal",
+  }),
+  ["Título da Ficha", "Resultado principal", "Base legal Lei 123"],
+);
 """
     proc = subprocess.run(
         [node, "--input-type=module", "-", str(JS_DIR)],
@@ -1443,6 +1527,107 @@ const fetchedPlain = await mod.fetchVerifyAndCacheJson("https://example.com/plai
   fetchImpl: async () => new Response(plainBytes, { status: 200 }),
 });
 assert.deepEqual(fetchedPlain, { ok: true });
+
+// 11. readCachedBytes ignores non-OK cached Response (e.g. 404/500)
+const errBucket = store.get("test-cache");
+errBucket.set("https://example.com/err.json", new Response("not found", { status: 404 }));
+assert.equal(await mod.readCachedBytes("https://example.com/err.json", "test-cache"), null);
+
+// 12. Streaming pre-hash maxRawBytes rejection cancels reader without retrying
+let cancelled = false;
+let streamCalls = 0;
+await assert.rejects(
+  () =>
+    mod.fetchVerifyAndCacheJson("https://example.com/big.json", {
+      expectedSha256: plainSha,
+      maxRawBytes: 32,
+      gzip: false,
+      label: "big-stream",
+      fetchImpl: async () => {
+        streamCalls += 1;
+        const oversizedStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(64));
+            controller.enqueue(new Uint8Array(64));
+            controller.close();
+          },
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return new Response(oversizedStream, { status: 200 });
+      },
+    }),
+  /excedeu limite seguro/,
+);
+assert.equal(cancelled, true);
+assert.equal(streamCalls, 1);
+
+// 13. Fallback null resp.body still enforces maxRawBytes
+await assert.rejects(
+  () =>
+    mod.fetchVerifyAndCacheJson("https://example.com/big-mock.json", {
+      expectedSha256: plainSha,
+      maxRawBytes: 4,
+      gzip: false,
+      label: "big-mock",
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: null,
+        arrayBuffer: async () => new ArrayBuffer(10),
+      }),
+    }),
+  /excedeu limite seguro/,
+);
+
+// 14. Deterministic HTTP 404 on cache miss does NOT retry twice
+let miss404Calls = 0;
+await assert.rejects(
+  () =>
+    mod.fetchVerifyAndCacheJson("https://example.com/missing.json", {
+      expectedSha256: plainSha,
+      gzip: false,
+      label: "missing",
+      fetchImpl: async () => {
+        miss404Calls += 1;
+        return new Response("nope", { status: 404 });
+      },
+    }),
+  /HTTP 404/,
+);
+assert.equal(miss404Calls, 1);
+
+// 15. HTTP 503 on cache miss retries once with cache: "no-store"
+const calls503 = [];
+const okAfter503 = await mod.fetchVerifyAndCacheJson("https://example.com/flaky.json", {
+  expectedSha256: plainSha,
+  gzip: false,
+  label: "flaky",
+  fetchImpl: async (_url, init) => {
+    calls503.push(init?.cache ?? null);
+    if (calls503.length === 1) return new Response("err", { status: 503 });
+    return new Response(plainBytes, { status: 200 });
+  },
+});
+assert.deepEqual(okAfter503, { ok: true });
+assert.deepEqual(calls503, [null, "no-store"]);
+
+// 16. initialFetchCache is forwarded on first fetch attempt
+const initCaches = [];
+const fetchedNoStore = await mod.fetchVerifyAndCacheJson("https://example.com/fresh.json", {
+  expectedSha256: plainSha,
+  gzip: false,
+  initialFetchCache: "no-store",
+  fetchImpl: async (_url, init) => {
+    initCaches.push(init?.cache ?? null);
+    return new Response(plainBytes, { status: 200 });
+  },
+});
+assert.deepEqual(fetchedNoStore, { ok: true });
+assert.deepEqual(initCaches, ["no-store"]);
+
 delete globalThis.caches;
 """
     proc = subprocess.run(
