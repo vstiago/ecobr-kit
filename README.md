@@ -32,8 +32,8 @@ uv run ecobr-kit sync-web --dest web/vendor/ecobr --profile core
 # Verificar no CI que nenhum arquivo divergiu dos assets do ecobr-kit
 uv run ecobr-kit sync-web --dest web/vendor/ecobr --profile core --check
 
-# Auditar diretório web (CSP, zero-CDN, manifest.id, precache do sw.js, cachePrefix)
-uv run ecobr-kit audit --web-dir web --cache-prefix meu-app-
+# Auditar diretório web (CSP, zero-CDN, manifest.id, precache do sw.js, bypass de shards)
+uv run ecobr-kit audit --web-dir web --cache-prefix meu-app- --require-sw-bypass ./data/zarc/
 
 # Validar sincronização de versões (pyproject.toml, __init__.py, server.json, sw.js, index.html)
 uv run ecobr-kit check-versions --root .
@@ -49,14 +49,25 @@ uv run ecobr-kit registry
 - `js/eco-shell.js`: renderização da Micro-Bar a partir de `ecosystem.json` e Paleta `⌘K` acessível.
 - `js/qrcode.js`: encoder ISO/IEC 18004 puro (modo Byte, ECC-L, versões 1–20).
 - `js/pii-guard.js`, `js/decimal-math.js`, `js/share-state-core.js`, `js/share-card.js`, `js/report-core.js`, `js/shared-state-core.js`, `js/compare-core.js`, `js/webmcp-core.js`.
+- `js/catalog-loader.js`: validação estrita de URLs de datasets, integridade SHA-256/tamanho antes de descompressão gzip limitada (anti-bomb) e Cache API resiliente.
+- `js/text-params.js`: normalização textual PT-BR (`foldText`/`normalizeText`), seleção versionada de parâmetros por data (`selectParamsByDate`) e exponenciação exata `BigInt` (`powScaledBigInt`).
 - `js/sw-runtime.js`: runtime de Service Worker com exigência explícita de `cachePrefix` único por aplicativo para não apagar caches de repositórios irmãos sob o mesmo domínio `vstiago.github.io`.
 - `registry/ecosystem.json`: catálogo único de URLs, versões, contagens de ferramentas/módulos e metadados MCP do hub central e dos 5 portais temáticos.
 
 ## API Python (`ecobr_kit`)
 
 - `ecobr_kit.registry`: modelos tipados e leitura de `ecosystem.json`.
-- `ecobr_kit.sync`: materialização e verificação determinística de assets (`sync_web_assets`).
+- `ecobr_kit.sync`: materialização e verificação determinística de assets (`sync_web_assets`, 18 assets nos perfis `all`/`core`).
+- `ecobr_kit.params_export`: rejeição recursiva de `float`, `dump_canonical_json` (`Decimal -> str`) e `sync_text_targets` byte-exato com `unified_diff`.
+- `ecobr_kit.site_builder`: staging seguro de dados (`stage_data_files`), reescrita estrita de `<head>` SEO/OG/Twitter (`rewrite_seo_head`), JSON-LD seguro (`render_route_jsonld`) e `render_robots_txt`.
+- `ecobr_kit.parity`: validação Node.js >= 22 (`assert_node_available`), `norm_decimal` e `NodeParityRunner` para paridade Python ↔ JS (ESM).
 - `ecobr_kit.web_builder`: parser HTML5 baseado em `html.parser.HTMLParser` para localização exata de elementos por `id`, remoção segura com preservação de tags aninhadas, ocultação/injeção de blocos, reescrita de URLs relativas, minificação segura de HTML/CSS, `sitemap.xml` e `404.html`.
 - `ecobr_kit.og_cards`: renderização de cartões Open Graph 1200×630 quantizados em até 64 cores (`ecobr-kit[graphics]`) e inspeção PNG via stdlib.
-- `ecobr_kit.audit`: auditoria automatizada de CSP, Zero-CDN, manifesto PWA e Service Worker.
+- `ecobr_kit.audit`: auditoria automatizada de CSP, Zero-CDN, manifesto PWA, Service Worker e invariante `--require-sw-bypass` para shards verificados.
 - `ecobr_kit.versions`: verificação de paridade de versões entre código, manifesto de servidor MCP e interface.
+
+## Workflows Reutilizáveis (`.github/workflows/`)
+
+- `reusable-ci.yml`: lint/format Ruff, mypy, checagens extras, `node --check`, `tsc`, pytest e smoke checks (actions fixadas por commit SHA e inputs via `env:`).
+- `reusable-pages.yml`: build estático + deploy GitHub Pages com permissões mínimas.
+- `reusable-release.yml`: validação tag × versão, `uv build`, publicação PyPI via OIDC e GitHub Release com `SHA256SUMS` e `--repo "$GITHUB_REPOSITORY"`.

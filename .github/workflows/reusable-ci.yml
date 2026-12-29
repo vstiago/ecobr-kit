@@ -1,0 +1,130 @@
+name: Reusable CI
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        type: string
+        default: "3.12"
+      node-version:
+        type: string
+        default: "22"
+      uv-sync-args:
+        type: string
+        default: "--frozen --group dev"
+      mypy-targets:
+        type: string
+        default: "src tests scripts"
+      js-check-dir:
+        type: string
+        default: "web"
+      tsc-project:
+        type: string
+        default: "jsconfig.json"
+      run-tsc:
+        type: boolean
+        default: true
+      run-node-check:
+        type: boolean
+        default: true
+      pytest-args:
+        type: string
+        default: "-v"
+      offline-env:
+        type: boolean
+        default: false
+      extra-check-command:
+        type: string
+        default: ""
+      smoke-command:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+
+      - name: Setup Node.js
+        if: inputs.run-node-check || inputs.run-tsc
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies
+        env:
+          UV_SYNC_ARGS: ${{ inputs.uv-sync-args }}
+        run: |
+          set -euo pipefail
+          read -r -a sync_args <<< "$UV_SYNC_ARGS"
+          uv sync "${sync_args[@]}"
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: Mypy type check
+        env:
+          MYPY_TARGETS: ${{ inputs.mypy-targets }}
+        run: |
+          set -euo pipefail
+          read -r -a mypy_args <<< "$MYPY_TARGETS"
+          uv run mypy "${mypy_args[@]}"
+
+      - name: Extra project checks
+        if: inputs.extra-check-command != ''
+        env:
+          EXTRA_CHECK_CMD: ${{ inputs.extra-check-command }}
+        run: |
+          set -euo pipefail
+          bash -euo pipefail -c "$EXTRA_CHECK_CMD"
+
+      - name: JS syntax check
+        if: inputs.run-node-check
+        env:
+          JS_CHECK_DIR: ${{ inputs.js-check-dir }}
+        run: |
+          set -euo pipefail
+          find "$JS_CHECK_DIR" -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: JS type check (tsc)
+        if: inputs.run-tsc
+        env:
+          TSC_PROJECT: ${{ inputs.tsc-project }}
+        run: |
+          set -euo pipefail
+          npx --yes -p typescript@5.8.3 tsc -p "$TSC_PROJECT" --noEmit
+
+      - name: Pytest suite
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+          OFFLINE_FLAG: ${{ inputs.offline-env }}
+        run: |
+          set -euo pipefail
+          read -r -a pytest_args <<< "$PYTEST_ARGS"
+          if [ "$OFFLINE_FLAG" = "true" ]; then
+            ATLAS_RISCO_OFFLINE=1 uv run pytest "${pytest_args[@]}"
+          else
+            uv run pytest "${pytest_args[@]}"
+          fi
+
+      - name: Smoke checks
+        if: inputs.smoke-command != ''
+        env:
+          SMOKE_CMD: ${{ inputs.smoke-command }}
+        run: |
+          set -euo pipefail
+          bash -euo pipefail -c "$SMOKE_CMD"
