@@ -2,6 +2,8 @@
 
 Kit compartilhado do **Ecossistema Aberto BR** (`vstiago.github.io`, `direitos-br`, `mei-br`, `estudante-br`, `saude-br`, `campo-br` e `atlas-risco-br`): sistema de design acessível, módulos JS 100% offline/sem cadastro, registro canônico de portais e utilitários Python para build estático de PWAs.
 
+> **Biblioteca companheira de runtime:** o núcleo Python compartilhado (`Decimal`, Zero-PII, citações, normativa TOML, snapshots seguros e ICS) vive em [`ecobr-core`](https://github.com/vstiago/ecobr-core) (`v0.1.3` no PyPI — dependência estrita `pydantic>=2.10,<3`, extra opcional `[mcp]`), desacoplado do ferramental dev/build-time de `ecobr-kit`.
+
 ## Garantias de Arquitetura e Privacidade
 
 - **Zero CDN e funcionamento offline completo:** todos os assets CSS/JS rodam integralmente a partir de `self` (`CSP script-src 'self'`).
@@ -16,10 +18,10 @@ Adicione ao `pyproject.toml` do repositório consumidor (fixando uma tag SemVer)
 ```toml
 [dependency-groups]
 web = [
-  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.3.1",
+  "ecobr-kit[graphics] @ git+https://github.com/vstiago/ecobr-kit.git@v0.3.2",
 ]
 dev = [
-  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.3.1",
+  "ecobr-kit @ git+https://github.com/vstiago/ecobr-kit.git@v0.3.2",
 ]
 ```
 
