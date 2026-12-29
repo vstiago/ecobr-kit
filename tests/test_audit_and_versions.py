@@ -692,3 +692,129 @@ const CFG = {
         "https://example.com/data/",
         "./data/zarc/",
     ]
+
+
+def test_hardening_031_audit_and_cli_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1. --require-sw-bypass without trailing slash matches "/data/zarc/"
+    web_dir = tmp_path / "web"
+    _create_clean_web_dir(web_dir)
+    zarc_dir = web_dir / "data" / "zarc"
+    zarc_dir.mkdir(parents=True)
+    (zarc_dir / "mt.json.gz").write_bytes(b"gz")
+    (web_dir / "sw.js").write_text(
+        """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  bypassPathPrefixes: ["/data/zarc/"],
+});
+""",
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "audit",
+                "--web-dir",
+                str(web_dir),
+                "--cache-prefix",
+                "app-teste-",
+                "--require-sw-bypass",
+                "data/zarc",
+            ]
+        )
+        == 0
+    )
+
+    # 2. Invalid regex and missing capture group exit with code 2
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "custom.toml").write_text('[project]\nname="demo"\nversion="2.0.0"\n', "utf-8")
+    (repo / "README.md").write_text(
+        "# demo\n<!-- mcp-name: io.github.vstiago/demo -->\nrelease=2.0.0\ntag=v2.0.0\n",
+        "utf-8",
+    )
+    (repo / "glama.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://glama.ai/mcp/schemas/server.json",
+                "maintainers": ["someone-else"],
+            }
+        ),
+        "utf-8",
+    )
+    for bad_regex in ("README.md=[unclosed", "README.md=release=[0-9.]+"):
+        capsys.readouterr()
+        assert (
+            main(
+                [
+                    "check-versions",
+                    "--root",
+                    str(repo),
+                    "--pyproject",
+                    "custom.toml",
+                    "--no-server-json",
+                    "--extra-regex",
+                    bad_regex,
+                ]
+            )
+            == 2
+        )
+        assert "--extra-regex" in capsys.readouterr().err
+
+    # 3. Multiple --extra-regex on same REL_PATH, --pyproject, default --readme,
+    #    and --expected-maintainer "" disabling maintainer check
+    assert (
+        main(
+            [
+                "check-versions",
+                "--root",
+                str(repo),
+                "--pyproject",
+                "custom.toml",
+                "--no-server-json",
+                "--glama-json",
+                "glama.json",
+                "--expected-maintainer",
+                "",
+                "--expected-mcp-name",
+                "io.github.vstiago/demo",
+                "--require-mcp-name-in-readme",
+                "--extra-regex",
+                "README.md=release=([0-9.]+)",
+                "--extra-regex",
+                "README.md=tag=v([0-9.]+)",
+            ]
+        )
+        == 0
+    )
+
+    # 4. If second pattern on same REL_PATH mismatches, check MUST fail (no silent overwrite)
+    (repo / "README.md").write_text(
+        "# demo\n<!-- mcp-name: io.github.vstiago/demo -->\nrelease=2.0.0\ntag=v9.9.9\n",
+        "utf-8",
+    )
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "check-versions",
+                "--root",
+                str(repo),
+                "--pyproject",
+                "custom.toml",
+                "--no-server-json",
+                "--extra-regex",
+                "README.md=release=([0-9.]+)",
+                "--extra-regex",
+                "README.md=tag=v([0-9.]+)",
+            ]
+        )
+        == 1
+    )
+    assert "9.9.9" in capsys.readouterr().err

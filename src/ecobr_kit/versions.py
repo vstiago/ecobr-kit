@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,7 +25,7 @@ class VersionCheckConfig:
     index_html_rel: str | None = None
     sw_js_rel: str | None = None
     sw_cache_prefix: str | None = None
-    extra_regex_checks: dict[str, str] = field(default_factory=dict)
+    extra_regex_checks: Mapping[str, str | tuple[str, ...]] = field(default_factory=dict)
 
 
 def _read_pyproject_version(path: Path) -> str:
@@ -192,14 +193,21 @@ def check_project_versions(config: VersionCheckConfig) -> list[str]:
                 actual = m.group(1) if m else "<ausente>"
                 errors.append(f"{config.sw_js_rel}: CACHE_NAME versão {actual!r} != {expected!r}")
 
-    for rel_path, regex_pattern in config.extra_regex_checks.items():
+    for rel_path, regex_spec in config.extra_regex_checks.items():
         fpath = root / rel_path
         if not fpath.is_file():
             errors.append(f"Arquivo ausente: {rel_path}")
             continue
-        m = re.search(regex_pattern, fpath.read_text(encoding="utf-8"))
-        if not m or m.group(1) != expected:
-            actual = m.group(1) if m else "<ausente>"
-            errors.append(f"{rel_path}: versão encontrada {actual!r} != {expected!r}")
+        content = fpath.read_text(encoding="utf-8")
+        patterns = (regex_spec,) if isinstance(regex_spec, str) else regex_spec
+        for regex_pattern in patterns:
+            m = re.search(regex_pattern, content)
+            if not m or m.lastindex is None or m.lastindex < 1 or m.group(1) != expected:
+                actual = (
+                    m.group(1)
+                    if m and m.lastindex is not None and m.lastindex >= 1
+                    else "<ausente>"
+                )
+                errors.append(f"{rel_path}: versão encontrada {actual!r} != {expected!r}")
 
     return errors

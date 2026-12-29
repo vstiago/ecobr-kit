@@ -108,3 +108,58 @@ def test_rewrite_seo_head_jsonld_and_robots() -> None:
     )
     assert "<!--" not in jsonld_comment
     assert r"\u003c!--" in jsonld_comment
+
+
+def test_stage_data_files_parent_symlink_base_dir_and_reversed_meta(tmp_path: Path) -> None:
+    src = tmp_path / "src.json"
+    src.write_text('{"ok": true}\n', encoding="utf-8")
+
+    # dest.parent symlink rejected (even when pointing inside base_dir)
+    base = tmp_path / "site"
+    real_sub = base / "real"
+    real_sub.mkdir(parents=True)
+    link_parent = base / "linked"
+    link_parent.symlink_to(real_sub)
+    with pytest.raises(ValueError, match="symlink"):
+        stage_data_files([DataStageMapping(src=src, dest=link_parent / "a.json")], base_dir=base)
+
+    # base_dir confinement rejects destination outside base_dir
+    outside = tmp_path / "outside" / "a.json"
+    with pytest.raises(ValueError, match="base_dir"):
+        stage_data_files([DataStageMapping(src=src, dest=outside)], base_dir=base)
+
+    # Valid destination inside base_dir passes
+    inside = base / "data" / "a.json"
+    assert stage_data_files([DataStageMapping(src=src, dest=inside)], base_dir=base) == [inside]
+    assert inside.read_text(encoding="utf-8") == '{"ok": true}\n'
+
+    # Reversed attribute order and single quotes in <meta> and <link rel="canonical">
+    reversed_html = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <title>Old</title>
+  <meta content='Old Desc' name='description' />
+  <meta content="noindex" name="robots" />
+  <link href='https://vstiago.github.io/old/' rel='canonical' />
+  <meta content="website" property="og:type" />
+  <meta content="Old OG" property="og:title" />
+  <meta content="Old OG Desc" property="og:description" />
+  <meta content="https://vstiago.github.io/old/" property="og:url" />
+  <meta content="https://vstiago.github.io/old/og.png" property="og:image" />
+  <meta content="summary_large_image" name="twitter:card" />
+  <meta content="Old TW" name="twitter:title" />
+  <meta content="Old TW Desc" name="twitter:description" />
+  <meta content="https://vstiago.github.io/old/og.png" name="twitter:image" />
+</head>
+</html>
+"""
+    meta = RouteSeoMeta(
+        title="Novo Título",
+        description='Nova "Desc"',
+        canonical_url="https://vstiago.github.io/novo/",
+        og_image_url="https://vstiago.github.io/novo/og.png",
+    )
+    out = rewrite_seo_head(reversed_html, meta)
+    assert "<meta content='Nova &quot;Desc&quot;' name='description' />" in out
+    assert "<link href='https://vstiago.github.io/novo/' rel='canonical' />" in out
+    assert '<meta content="index, follow" name="robots" />' in out
