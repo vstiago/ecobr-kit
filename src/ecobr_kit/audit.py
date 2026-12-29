@@ -84,18 +84,83 @@ class _HtmlSecurityParser(HTMLParser):
             self.anchor_attrs.append(attr_map)
 
 
+def _strip_js_comments(js_text: str) -> str:
+    """Remove comentários JS ``//`` e ``/* */`` preservando literais de string e template."""
+    out: list[str] = []
+    i = 0
+    n = len(js_text)
+    in_quote: str | None = None
+    while i < n:
+        ch = js_text[i]
+        nxt = js_text[i + 1] if i + 1 < n else ""
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and js_text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (js_text[i] == "*" and js_text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_quoted_strings(array_body: str) -> list[str]:
+    return re.findall(r"""['"]([^'"]+)['"]""", array_body)
+
+
 def extract_precache_urls(sw_text: str) -> list[str]:
-    match = re.search(r"(?:const|var|let)\s+PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", sw_text)
+    """Extrai literais de ``PRECACHE_URLS`` ignorando comentários JS."""
+    cleaned = _strip_js_comments(sw_text)
+    match = re.search(r"(?:const|var|let)\s+PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", cleaned)
     if not match:
         return []
-    return re.findall(r"""['"]([^'"]+)['"]""", match.group(1))
+    return _extract_quoted_strings(match.group(1))
 
 
 def extract_bypass_path_prefixes(sw_text: str) -> list[str]:
-    match = re.search(r"bypassPathPrefixes\s*:\s*\[([\s\S]*?)\]", sw_text)
-    if not match:
+    """Extrai literais de ``bypassPathPrefixes`` (array inline ou identificador ``const/let/var``).
+
+    Spreads/templates dinâmicos não são expandidos estaticamente; prefira prefixos de
+    diretório literais (ex.: ``"./data/zarc/"``).
+    """
+    cleaned = _strip_js_comments(sw_text)
+    inline_match = re.search(r"\bbypassPathPrefixes\s*:\s*\[([\s\S]*?)\]", cleaned)
+    if inline_match:
+        return _extract_quoted_strings(inline_match.group(1))
+    ident_match = re.search(
+        r"\bbypassPathPrefixes\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)\b",
+        cleaned,
+    )
+    if not ident_match:
         return []
-    return re.findall(r"""['"]([^'"]+)['"]""", match.group(1))
+    ident = re.escape(ident_match.group(1))
+    decl_match = re.search(
+        rf"(?:const|let|var)\s+{ident}\s*=\s*\[([\s\S]*?)\]",
+        cleaned,
+    )
+    if not decl_match:
+        return []
+    return _extract_quoted_strings(decl_match.group(1))
 
 
 def _normalize_sw_prefix(raw: str) -> str:
