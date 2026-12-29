@@ -23,6 +23,8 @@ ASSET_SOURCES: dict[str, str] = {
     "compare-core.js": "assets/js/compare-core.js",
     "webmcp-core.js": "assets/js/webmcp-core.js",
     "sw-runtime.js": "assets/js/sw-runtime.js",
+    "catalog-loader.js": "assets/js/catalog-loader.js",
+    "text-params.js": "assets/js/text-params.js",
     "ecosystem.json": "assets/registry/ecosystem.json",
 }
 
