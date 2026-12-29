@@ -19,6 +19,7 @@ def assert_no_json_floats(obj: Any, path: str = "$") -> None:
         raise TypeError(f"Float proibido no JSON canônico em '{path}': {obj!r}.")
     if isinstance(obj, Mapping):
         for key, value in obj.items():
+            assert_no_json_floats(key, f"{path}.<key>")
             assert_no_json_floats(value, f"{path}.{key}")
     elif isinstance(obj, (list, tuple)):
         for idx, item in enumerate(obj):

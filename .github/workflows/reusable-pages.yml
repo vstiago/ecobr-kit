@@ -13,6 +13,7 @@ on:
         type: string
         default: "_site"
       build-command:
+        description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
         type: string
         required: true
       environment-name:
@@ -21,8 +22,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages-${{ github.workflow }}-${{ github.ref }}
@@ -67,6 +66,10 @@ jobs:
   deploy:
     needs: [build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: ${{ inputs.environment-name }}
       url: ${{ steps.deployment.outputs.page_url }}

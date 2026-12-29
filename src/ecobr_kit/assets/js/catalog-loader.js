@@ -164,6 +164,9 @@ export function validateSafeDataBaseUrl(rawUrl, { trailingSlash = false } = {}) 
     }
     // Permite apenas um prefixo literal "./" no início; demais segmentos "." (ou "%2e") são rejeitados.
     const rawRest = trimmed.startsWith("./") ? trimmed.slice(2) : trimmed;
+    if (trimmed.startsWith("./") && rawRest.startsWith("/")) {
+      throw new Error("'baseUrl' relativa degenerada não é permitida (use './caminho').");
+    }
     const decodedRest = decodeUrlIteratively(rawRest, "baseUrl");
     if (DATA_URL_DOT_SEG_RE.test(rawRest) || DATA_URL_DOT_SEG_RE.test(decodedRest)) {
       throw new Error("'baseUrl' relativa não pode conter segmento '.' ou '..'.");

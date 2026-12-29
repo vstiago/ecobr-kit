@@ -16,7 +16,13 @@ def assert_node_available(min_major: int = 22) -> str:
     node = shutil.which("node")
     if node is None:
         raise RuntimeError(f"Node.js >= {min_major} não encontrado no PATH.")
-    proc = subprocess.run([node, "--version"], capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        [node, "--version"],
+        capture_output=True,
+        text=True,
+        timeout=15.0,
+        check=False,
+    )
     if proc.returncode != 0:
         raise RuntimeError(f"Falha ao verificar versão do Node.js: {proc.stderr.strip()}")
     match = re.match(r"^v?(\d+)\.", proc.stdout.strip())
@@ -38,7 +44,8 @@ def norm_decimal(val: Decimal | str | None, places: int | None = None) -> str | 
     if places is not None:
         quantum = Decimal(1).scaleb(-places)
         dec = dec.quantize(quantum, rounding=ROUND_HALF_UP)
-        return format(dec, "f")
+    if dec.is_zero():
+        dec = abs(dec)
     return format(dec, "f")
 
 

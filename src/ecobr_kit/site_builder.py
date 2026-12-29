@@ -59,11 +59,10 @@ def stage_data_files(
         _assert_regular_non_symlink(mapping.src)
         if mapping.dest.is_symlink():
             raise ValueError(f"Destino de staging não pode ser symlink: '{mapping.dest}'.")
-        src_bytes = mapping.src.read_bytes()
         if check:
             if not mapping.dest.is_file():
                 raise ValueError(f"Arquivo staged ausente: '{mapping.dest}'.")
-            if mapping.dest.read_bytes() != src_bytes:
+            if mapping.dest.read_bytes() != mapping.src.read_bytes():
                 raise ValueError(f"Arquivo staged divergente: '{mapping.dest}' != '{mapping.src}'.")
         else:
             mapping.dest.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +235,11 @@ def render_route_jsonld(
         if len(graph) > 1
         else {"@context": "https://schema.org", **graph[0]}
     )
-    safe_json = json.dumps(payload, ensure_ascii=False, indent=2).replace("</", "<\\/")
+    safe_json = (
+        json.dumps(payload, ensure_ascii=False, indent=2)
+        .replace("</", "<\\/")
+        .replace("<!--", "\\u003c!--")
+    )
     escaped_id = html.escape(script_id, quote=True)
     return f'<script id="{escaped_id}" type="application/ld+json">\n{safe_json}\n</script>'
 
@@ -244,8 +247,14 @@ def render_route_jsonld(
 def render_robots_txt(base_url: str) -> str:
     """Gera ``robots.txt`` padrão apontando para ``<base_url>/sitemap.xml``."""
     clean = base_url.strip().rstrip("/")
-    if not clean.startswith("https://"):
-        raise ValueError(f"base_url de robots.txt deve usar https://: {base_url!r}.")
+    if not clean.startswith("https://") or re.search(r"[\s\x00-\x1f\x7f]", clean):
+        raise ValueError(
+            f"base_url de robots.txt deve usar https:// sem espaços/controles: {base_url!r}."
+        )
+    if re.search(r"[\x00-\x1f\x7f]", base_url):
+        raise ValueError(
+            f"base_url de robots.txt não pode conter caracteres de controle: {base_url!r}."
+        )
     return f"User-agent: *\nAllow: /\n\nSitemap: {clean}/sitemap.xml\n"
 
 

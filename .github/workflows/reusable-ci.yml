@@ -34,9 +34,11 @@ on:
         type: boolean
         default: false
       extra-check-command:
+        description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
         type: string
         default: ""
       smoke-command:
+        description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
         type: string
         default: ""
 

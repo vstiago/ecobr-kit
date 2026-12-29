@@ -1305,6 +1305,7 @@ const badUrls = [
   " http://example.com",
   "http://evil.example/data",
   "//evil.example/data",
+  ".//data",
   "./data/../secret",
   "./data/%2e%2e/secret",
   "./data/%252e%252e/secret",

@@ -96,3 +96,15 @@ def test_rewrite_seo_head_jsonld_and_robots() -> None:
     )
     with pytest.raises(ValueError, match="https://"):
         render_robots_txt("http://vstiago.github.io/app/")
+    with pytest.raises(ValueError):
+        render_robots_txt("https://vstiago.github.io/app/\nDisallow: /")
+    with pytest.raises(ValueError):
+        render_robots_txt("https://vstiago.github.io/app /bad")
+
+    jsonld_comment = render_route_jsonld(
+        "App <!-- comment -->",
+        description="desc",
+        url="https://vstiago.github.io/app/",
+    )
+    assert "<!--" not in jsonld_comment
+    assert r"\u003c!--" in jsonld_comment

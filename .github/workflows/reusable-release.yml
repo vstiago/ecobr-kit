@@ -16,6 +16,7 @@ on:
         type: string
         required: true
       verify-wheel-command:
+        description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
         type: string
         default: ""
       create-github-release:

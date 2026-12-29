@@ -19,6 +19,8 @@ def test_assert_no_json_floats_and_dump_canonical_json() -> None:
     assert_no_json_floats({"a": [Decimal("1.50"), True, None, "texto", 42]})
     with pytest.raises(TypeError, match=r"float|Float"):
         assert_no_json_floats({"b": [1, {"c": 1.25}]})
+    with pytest.raises(TypeError, match=r"float|Float"):
+        assert_no_json_floats({1.5: "chave_float"})
 
     out = dump_canonical_json({"z": Decimal("1621.00"), "a": "São Paulo"})
     assert out.endswith("\n")
@@ -51,6 +53,9 @@ def test_sync_text_targets_write_and_check(
 
 def test_norm_decimal_and_node_parity_runner(tmp_path: Path) -> None:
     assert norm_decimal(None) is None
+    assert norm_decimal("-0") == "0"
+    assert norm_decimal("-0.001", places=2) == "0.00"
+    assert norm_decimal(Decimal("-0.00"), places=2) == "0.00"
     assert norm_decimal(Decimal("10.125"), places=2) == "10.13"
     assert norm_decimal("1234.50") == "1234.50"
 

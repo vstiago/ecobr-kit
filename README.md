@@ -63,11 +63,12 @@ uv run ecobr-kit registry
 - `ecobr_kit.parity`: validação Node.js >= 22 (`assert_node_available`), `norm_decimal` e `NodeParityRunner` para paridade Python ↔ JS (ESM).
 - `ecobr_kit.web_builder`: parser HTML5 baseado em `html.parser.HTMLParser` para localização exata de elementos por `id`, remoção segura com preservação de tags aninhadas, ocultação/injeção de blocos, reescrita de URLs relativas, minificação segura de HTML/CSS, `sitemap.xml` e `404.html`.
 - `ecobr_kit.og_cards`: renderização de cartões Open Graph 1200×630 quantizados em até 64 cores (`ecobr-kit[graphics]`) e inspeção PNG via stdlib.
-- `ecobr_kit.audit`: auditoria automatizada de CSP, Zero-CDN, manifesto PWA, Service Worker e invariante `--require-sw-bypass` para shards verificados.
+- `ecobr_kit.audit`: auditoria automatizada de CSP, Zero-CDN, manifesto PWA, Service Worker e invariante `--require-sw-bypass` para shards verificados (análise estática com remoção de comentários JS; spreads/templates dinâmicos não são expandidos, então prefira prefixos de diretório literais como `"./data/zarc/"`).
 - `ecobr_kit.versions`: verificação de paridade de versões entre código, manifesto de servidor MCP e interface.
 
 ## Workflows Reutilizáveis (`.github/workflows/`)
 
 - `reusable-ci.yml`: lint/format Ruff, mypy, checagens extras, `node --check`, `tsc`, pytest e smoke checks (actions fixadas por commit SHA e inputs via `env:`).
-- `reusable-pages.yml`: build estático + deploy GitHub Pages com permissões mínimas.
+- `reusable-pages.yml`: build estático + deploy GitHub Pages com permissões mínimas (`pages: write`/`id-token: write` restritos ao job `deploy`).
 - `reusable-release.yml`: validação tag × versão, `uv build`, publicação PyPI via OIDC e GitHub Release com `SHA256SUMS` e `--repo "$GITHUB_REPOSITORY"`.
+- **Segurança de callers:** inputs `*-command` (`extra-check-command`, `smoke-command`, `build-command`, `verify-wheel-command`) devem receber exclusivamente comandos literais/confiáveis codificados no workflow chamador (nunca metadados não confiáveis de PR/issue).
