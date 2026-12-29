@@ -102,7 +102,7 @@ def test_rewrite_urls_and_safe_minification() -> None:
 
 
 def test_sitemap_and_404_generation(tmp_path: Path) -> None:
-    assert len(ASSET_SOURCES) == 16
+    assert len(ASSET_SOURCES) == 18
     xml = render_sitemap_xml(
         [
             SitemapEntry(loc="https://vstiago.github.io/app/", changefreq="weekly", priority="1.0"),

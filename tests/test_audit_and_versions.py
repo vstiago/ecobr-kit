@@ -463,3 +463,232 @@ def test_cli_check_versions_full_config_flags(
         capsys.readouterr()
         assert main(["check-versions", "--root", str(root), "--extra-regex", bad]) == 2
         assert "--extra-regex" in capsys.readouterr().err
+
+
+def test_audit_sw_bypass_invariant(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    web_dir = tmp_path / "web"
+    _create_clean_web_dir(web_dir)
+    zarc_dir = web_dir / "data" / "zarc"
+    zarc_dir.mkdir(parents=True)
+    (zarc_dir / "mt.json.gz").write_bytes(b"gz")
+
+    sw_ok = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  bypassPathPrefixes: ["/data/zarc/"],
+});
+"""
+    (web_dir / "sw.js").write_text(sw_ok, encoding="utf-8")
+
+    # Normalized variants all match /data/zarc/
+    for variant in ("./data/zarc/", "/data/zarc/", "data/zarc/"):
+        issues = audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=(variant,),
+            )
+        )
+        assert issues == [], f"{variant}: {issues}"
+
+    assert (
+        main(
+            [
+                "audit",
+                "--web-dir",
+                str(web_dir),
+                "--cache-prefix",
+                "app-teste-",
+                "--require-sw-bypass",
+                "./data/zarc/",
+            ]
+        )
+        == 0
+    )
+
+    # Missing bypass prefix + bypassed shard leaked into PRECACHE_URLS
+    sw_bad = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js", "./data/zarc/mt.json.gz"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  bypassPathPrefixes: ["/api/"],
+});
+"""
+    (web_dir / "sw.js").write_text(sw_bad, encoding="utf-8")
+    issues_bad = audit_web_dir(
+        WebAuditConfig(
+            web_dir=web_dir,
+            cache_prefix="app-teste-",
+            required_sw_bypass_paths=("data/zarc/",),
+        )
+    )
+    codes = {item.code for item in issues_bad}
+    assert "sw-missing-bypass-prefix" in codes
+    assert "sw-bypass-in-precache" in codes
+
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "audit",
+                "--web-dir",
+                str(web_dir),
+                "--cache-prefix",
+                "app-teste-",
+                "--require-sw-bypass",
+                "/data/zarc/",
+            ]
+        )
+        == 1
+    )
+    err_out = capsys.readouterr().err
+    assert "sw-missing-bypass-prefix" in err_out
+    assert "sw-bypass-in-precache" in err_out
+
+    # Line-commented bypassPathPrefixes MUST fail
+    sw_line_comment = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  // bypassPathPrefixes: ["./data/zarc/"],
+});
+"""
+    (web_dir / "sw.js").write_text(sw_line_comment, encoding="utf-8")
+    codes_line = {
+        i.code
+        for i in audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=("./data/zarc/",),
+            )
+        )
+    }
+    assert "sw-missing-bypass-prefix" in codes_line
+
+    # Block-commented bypassPathPrefixes MUST fail
+    sw_block_comment = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  /* bypassPathPrefixes: ["./data/zarc/"], */
+});
+"""
+    (web_dir / "sw.js").write_text(sw_block_comment, encoding="utf-8")
+    codes_block = {
+        i.code
+        for i in audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=("./data/zarc/",),
+            )
+        )
+    }
+    assert "sw-missing-bypass-prefix" in codes_block
+
+    # Unreferenced const array MUST fail
+    sw_unref = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+const VERIFIED_DATA_BYPASS_PATHS = ["./data/zarc/"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+});
+"""
+    (web_dir / "sw.js").write_text(sw_unref, encoding="utf-8")
+    codes_unref = {
+        i.code
+        for i in audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=("./data/zarc/",),
+            )
+        )
+    }
+    assert "sw-missing-bypass-prefix" in codes_unref
+
+    # Fake prefix ./data/zarc-fake/ MUST NOT match ./data/zarc/
+    sw_fake = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  bypassPathPrefixes: ["./data/zarc-fake/"],
+});
+"""
+    (web_dir / "sw.js").write_text(sw_fake, encoding="utf-8")
+    codes_fake = {
+        i.code
+        for i in audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=("./data/zarc/",),
+            )
+        )
+    }
+    assert "sw-missing-bypass-prefix" in codes_fake
+
+    # Identifier-referenced const array with spread/template entries MUST pass
+    sw_ident = """
+const CACHE_NAME = "app-teste-v1.0.0";
+const PRECACHE_URLS = ["./", "./index.html", "./app.js"];
+const VERIFIED_DATA_BYPASS_PATHS = [
+  "./data/zarc/", // keeps literal while comment is ignored
+  ...VALID_UFS.map((u) => `./data/${u}.json.gz`),
+];
+EcoBrSw.registerServiceWorker(self, {
+  cachePrefix: "app-teste-",
+  cacheName: CACHE_NAME,
+  precacheUrls: PRECACHE_URLS,
+  bypassPathPrefixes: VERIFIED_DATA_BYPASS_PATHS,
+});
+"""
+    (web_dir / "sw.js").write_text(sw_ident, encoding="utf-8")
+    assert (
+        audit_web_dir(
+            WebAuditConfig(
+                web_dir=web_dir,
+                cache_prefix="app-teste-",
+                required_sw_bypass_paths=("./data/zarc/",),
+            )
+        )
+        == []
+    )
+
+    # Strings containing https:// MUST NOT be truncated as line comments
+    from ecobr_kit.audit import extract_bypass_path_prefixes, extract_precache_urls
+
+    sw_urls = """
+const PRECACHE_URLS = [
+  "https://example.com/app.js", // trailing comment
+  "./index.html",
+];
+const CFG = {
+  bypassPathPrefixes: ["https://example.com/data/", "./data/zarc/"],
+};
+"""
+    assert extract_precache_urls(sw_urls) == ["https://example.com/app.js", "./index.html"]
+    assert extract_bypass_path_prefixes(sw_urls) == [
+        "https://example.com/data/",
+        "./data/zarc/",
+    ]

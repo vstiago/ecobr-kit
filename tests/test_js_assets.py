@@ -12,7 +12,7 @@ def test_all_js_assets_pass_node_syntax_check() -> None:
     node = shutil.which("node")
     assert node is not None, "Node.js obrigatório para validar assets JS"
     js_files = sorted(JS_DIR.glob("*.js"))
-    assert len(js_files) == 13
+    assert len(js_files) == 15
     for js_file in js_files:
         proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
         assert proc.returncode == 0, f"Erro de sintaxe em {js_file.name}: {proc.stderr}"
@@ -1267,6 +1267,266 @@ assert.ok(foldedCal.endsWith("\r\n"));
 for (const line of foldedCal.slice(0, -2).split("\r\n")) {
   assert.ok(enc.encode(line).length <= 75, `Linha ICS > 75 octetos: ${line}`);
 }
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+
+
+def test_catalog_loader_js() -> None:
+    node = shutil.which("node")
+    assert node is not None
+    script = r"""
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import zlib from "node:zlib";
+
+const jsDir = process.argv[2];
+const mod = await import(pathToFileURL(path.join(jsDir, "catalog-loader.js")).href);
+
+// 1. Valid URLs
+assert.equal(mod.validateSafeDataBaseUrl("./data/zarc/"), "./data/zarc");
+assert.equal(mod.validateSafeDataBaseUrl("./data/zarc/", { trailingSlash: true }), "./data/zarc/");
+assert.equal(
+  mod.validateSafeDataBaseUrl("https://vstiago.github.io/saude-br/data"),
+  "https://vstiago.github.io/saude-br/data",
+);
+assert.equal(mod.validateSafeDataBaseUrl("/saude-br/data"), "/saude-br/data");
+
+// 2. Adversarial URLs blocked
+const badUrls = [
+  "",
+  "   ",
+  " http://example.com",
+  "http://evil.example/data",
+  "//evil.example/data",
+  ".//data",
+  "./data/../secret",
+  "./data/%2e%2e/secret",
+  "./data/%252e%252e/secret",
+  "./data\\secret",
+  "./data?foo=1",
+  "./data#frag",
+  "./data\n/x",
+  "https://user:pass@example.com/data",
+  "https://example.com:0443/data",
+  "javascript:alert(1)",
+  "./%2525252525252e",
+];
+for (const bad of badUrls) {
+  assert.throws(() => mod.validateSafeDataBaseUrl(bad), `Deveria rejeitar URL: ${bad}`);
+}
+
+// 3. Same-origin HTTP allowed when location.origin matches
+globalThis.location = { origin: "http://127.0.0.1:8080" };
+assert.equal(
+  mod.validateSafeDataBaseUrl("http://127.0.0.1:8080/data"),
+  "http://127.0.0.1:8080/data",
+);
+assert.throws(() => mod.validateSafeDataBaseUrl("http://other.local:8080/data"));
+delete globalThis.location;
+
+// 4. Valid gzip + SHA-256 round-trip
+const payloadObj = { ok: true, municipio: "São Paulo", itens: [1, 2, 3] };
+const gzBytes = new Uint8Array(zlib.gzipSync(Buffer.from(JSON.stringify(payloadObj), "utf-8")));
+const gzSha = await mod.sha256Hex(gzBytes);
+const parsed = await mod.verifyAndGunzipJson(gzBytes, {
+  expectedSha256: gzSha,
+  expectedSizeBytes: gzBytes.byteLength,
+  label: "catalogo-teste",
+});
+assert.deepEqual(parsed, payloadObj);
+
+// 5. Tampered bytes rejected BEFORE decompression (even with non-gzip header)
+const fakeTampered = new Uint8Array([0x00, 0x01, 0x02, 0x03]);
+await assert.rejects(
+  () => mod.verifyAndGunzipJson(fakeTampered, { expectedSha256: gzSha, label: "tampered" }),
+  /SHA-256 divergente/,
+);
+
+// 6. Wrong size rejected before SHA-256 mismatch
+await assert.rejects(
+  () =>
+    mod.verifyAndGunzipJson(gzBytes, {
+      expectedSha256: gzSha,
+      expectedSizeBytes: gzBytes.byteLength + 1,
+      label: "bad-size",
+    }),
+  /Tamanho divergente/,
+);
+
+// 7. Missing/invalid SHA-256 rejected
+await assert.rejects(
+  () => mod.verifyAndGunzipJson(gzBytes, { expectedSha256: "abc", label: "bad-sha" }),
+  /SHA-256 esperado inválido/,
+);
+
+// 8. Non-gzip input with matching SHA-256 rejected when gzip=true
+const plainBytes = new Uint8Array(Buffer.from('{"ok":true}', "utf-8"));
+const plainSha = await mod.sha256Hex(plainBytes);
+await assert.rejects(
+  () => mod.verifyAndGunzipJson(plainBytes, { expectedSha256: plainSha, label: "not-gz" }),
+  /não é um arquivo gzip válido/,
+);
+
+// 9. Gzip bomb rejected via maxDecompressedBytes
+const bigGz = new Uint8Array(zlib.gzipSync(Buffer.alloc(200_000, 65)));
+const bigSha = await mod.sha256Hex(bigGz);
+await assert.rejects(
+  () =>
+    mod.verifyAndGunzipJson(bigGz, {
+      expectedSha256: bigSha,
+      maxDecompressedBytes: 4096,
+      label: "bomb",
+    }),
+  /excedeu limite seguro/,
+);
+
+// 10. Cache API hit, stale-cache single retry with no-store, write-after-verify, gzip=false
+const store = new Map();
+globalThis.caches = {
+  async open(name) {
+    if (!store.has(name)) store.set(name, new Map());
+    const bucket = store.get(name);
+    return {
+      async match(key) {
+        const entry = bucket.get(key);
+        return entry ? entry.clone() : undefined;
+      },
+      async put(key, resp) {
+        bucket.set(key, resp);
+      },
+    };
+  },
+};
+
+const fetchCalls = [];
+const fakeFetch = async (url, init) => {
+  fetchCalls.push({ url, cache: init?.cache ?? null });
+  return new Response(gzBytes, { status: 200 });
+};
+
+// Seed stale corrupt cache entry
+await mod.writeVerifiedCacheBytes("https://example.com/cat.json.gz", "test-cache", fakeTampered);
+const fetched1 = await mod.fetchVerifyAndCacheJson("https://example.com/cat.json.gz", {
+  cacheName: "test-cache",
+  expectedSha256: gzSha,
+  expectedSizeBytes: gzBytes.byteLength,
+  label: "cat",
+  validator: (d) => assert.equal(d.ok, true),
+  fetchImpl: fakeFetch,
+});
+assert.deepEqual(fetched1, payloadObj);
+assert.equal(fetchCalls.length, 1);
+assert.equal(fetchCalls[0].cache, "no-store");
+
+// Second call hits verified cache without hitting network
+const fetched2 = await mod.fetchVerifyAndCacheJson("https://example.com/cat.json.gz", {
+  cacheName: "test-cache",
+  expectedSha256: gzSha,
+  expectedSizeBytes: gzBytes.byteLength,
+  label: "cat",
+  fetchImpl: fakeFetch,
+});
+assert.deepEqual(fetched2, payloadObj);
+assert.equal(fetchCalls.length, 1);
+
+// gzip: false path
+const fetchedPlain = await mod.fetchVerifyAndCacheJson("https://example.com/plain.json", {
+  expectedSha256: plainSha,
+  gzip: false,
+  fetchImpl: async () => new Response(plainBytes, { status: 200 }),
+});
+assert.deepEqual(fetchedPlain, { ok: true });
+delete globalThis.caches;
+"""
+    proc = subprocess.run(
+        [node, "--input-type=module", "-", str(JS_DIR)],
+        input=script,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"STDERR:\n{proc.stderr}\nSTDOUT:\n{proc.stdout}"
+
+
+def test_text_params_js_and_decimal_parity() -> None:
+    from decimal import ROUND_HALF_UP, Decimal
+
+    node = shutil.which("node")
+    assert node is not None
+    # Exact Python Decimal parity values for powScaledBigInt
+    q6 = Decimal("0.000001")
+    cases = [
+        (Decimal("1.010000"), 0, 6),
+        (Decimal("1.010000"), 1, 6),
+        (Decimal("1.012500"), 12, 6),
+        (Decimal("1.005500"), 24, 6),
+        (Decimal("0.987654"), 5, 6),
+    ]
+    expected_results = []
+    for base, exp, scale in cases:
+        acc = Decimal("1").quantize(q6)
+        b = base
+        e = exp
+        while e > 0:
+            if e & 1:
+                acc = (acc * b).quantize(q6, rounding=ROUND_HALF_UP)
+            e //= 2
+            if e > 0:
+                b = (b * b).quantize(q6, rounding=ROUND_HALF_UP)
+        expected_results.append(str(int(acc * (10**scale))))
+
+    script = f"""
+import assert from "node:assert/strict";
+import path from "node:path";
+import {{ pathToFileURL }} from "node:url";
+
+const jsDir = process.argv[2];
+const mod = await import(pathToFileURL(path.join(jsDir, "text-params.js")).href);
+
+assert.equal(mod.foldText("  São   José dos   Câmpus  "), "SAO JOSE DOS CAMPUS");
+assert.equal(mod.foldText("Atenção Básica", {{ caseMode: "lower" }}), "atencao basica");
+assert.equal(mod.normalizeText("  Coração / Órgão  "), "coracao / orgao");
+assert.throws(() => mod.foldText("abc", {{ caseMode: "title" }}));
+
+const versionsBundle = {{
+  versions: [
+    {{ meta: {{ version: "2027-01", effective_from: "2027-01-01" }} }},
+    {{ meta: {{ version: "2026-01", effective_from: "2026-01-01" }} }},
+    {{ meta: {{ version: "2026-10", effective_from: "2026-10-01" }} }},
+  ],
+}};
+assert.equal(mod.selectParamsByDate(versionsBundle, "2025-12-31").meta.version, "2026-01");
+assert.equal(mod.selectParamsByDate(versionsBundle, "2026-11-15").meta.version, "2026-10");
+assert.equal(mod.selectParamsByDate(versionsBundle, "2027-01-01").meta.version, "2027-01");
+assert.equal(mod.selectParamsByDate(versionsBundle, null).meta.version, "2027-01");
+assert.throws(() => mod.selectParamsByDate(versionsBundle, "2026-02-30"));
+
+const mapBundle = {{
+  default_competencia: "2026-10",
+  parametros: {{
+    "2026-10": {{ meta: {{ version: "2026-10", effective_from: "2026-10-01" }} }},
+    "2027-01": {{ meta: {{ version: "2027-01", effective_from: "2027-01-01" }} }},
+  }},
+}};
+assert.equal(mod.selectParamsByDate(mapBundle).meta.version, "2026-10");
+assert.equal(mod.selectParamsByDate(mapBundle, "2027-03-01").meta.version, "2027-01");
+assert.throws(() => mod.selectParamsByDate({{}}));
+
+const cases = {[[int(b * (10**s)), e, s] for b, e, s in cases]};
+const expected = {expected_results!r};
+for (let i = 0; i < cases.length; i += 1) {{
+  const [baseInt, exp, scale] = cases[i];
+  const actual = mod.powScaledBigInt(BigInt(baseInt), exp, scale);
+  assert.equal(actual.toString(), expected[i], `case ${{i}}`);
+}}
+assert.throws(() => mod.powScaledBigInt(100n, -1, 2));
+assert.throws(() => mod.powScaledBigInt(100n, 2, -1));
 """
     proc = subprocess.run(
         [node, "--input-type=module", "-", str(JS_DIR)],

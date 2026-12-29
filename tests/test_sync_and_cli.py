@@ -57,8 +57,8 @@ def test_registry_loads_all_seven_sites() -> None:
 
 
 def test_sync_web_assets_profiles_and_drift(tmp_path: Path) -> None:
-    assert len(ASSET_SOURCES) == 16
-    assert len(PROFILES["core"]) == 16
+    assert len(ASSET_SOURCES) == 18
+    assert len(PROFILES["core"]) == 18
     assert set(PROFILES["hub"]) < set(PROFILES["core"])
     assert set(PROFILES["tier1"]) < set(PROFILES["core"])
 

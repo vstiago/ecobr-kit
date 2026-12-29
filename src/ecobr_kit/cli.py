@@ -64,6 +64,13 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exige todos os arquivos JS em PRECACHE_URLS.",
     )
+    p_audit.add_argument(
+        "--require-sw-bypass",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Prefixo que deve estar em bypassPathPrefixes e fora de PRECACHE_URLS.",
+    )
 
     p_ver = sub.add_parser("check-versions", help="Verifica sincronia de versões do projeto.")
     p_ver.add_argument("--root", type=Path, default=Path("."), help="Raiz do repositório.")
@@ -142,6 +149,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_manifest=not args.no_manifest,
             check_sw=not args.no_sw,
             require_all_js_precached=args.require_all_js_precached,
+            required_sw_bypass_paths=tuple(args.require_sw_bypass),
         )
         issues = audit_web_dir(cfg)
         errors = [item for item in issues if item.level == "error"]

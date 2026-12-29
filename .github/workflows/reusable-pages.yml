@@ -1,0 +1,79 @@
+name: Reusable Pages Deploy
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        type: string
+        default: "3.12"
+      uv-sync-args:
+        type: string
+        default: "--frozen --group dev"
+      output-dir:
+        type: string
+        default: "_site"
+      build-command:
+        description: "Trusted hardcoded literal shell command only (never untrusted PR/issue metadata)."
+        type: string
+        required: true
+      environment-name:
+        type: string
+        default: "github-pages"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ inputs.python-version }}
+          enable-cache: true
+
+      - name: Install dependencies
+        env:
+          UV_SYNC_ARGS: ${{ inputs.uv-sync-args }}
+        run: |
+          set -euo pipefail
+          read -r -a sync_args <<< "$UV_SYNC_ARGS"
+          uv sync "${sync_args[@]}"
+
+      - name: Build static site
+        env:
+          BUILD_CMD: ${{ inputs.build-command }}
+        run: |
+          set -euo pipefail
+          bash -euo pipefail -c "$BUILD_CMD"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ inputs.output-dir }}
+
+  deploy:
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: ${{ inputs.environment-name }}
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

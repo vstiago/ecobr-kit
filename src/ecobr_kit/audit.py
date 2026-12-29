@@ -63,6 +63,7 @@ class WebAuditConfig:
     check_manifest: bool = True
     check_sw: bool = True
     require_all_js_precached: bool = False
+    required_sw_bypass_paths: tuple[str, ...] = ()
     forbidden_ui_terms: tuple[str, ...] = ("Zero-PII",)
     check_no_target_blank_siblings: bool = True
     sibling_host_prefix: str = "https://vstiago.github.io/"
@@ -83,11 +84,90 @@ class _HtmlSecurityParser(HTMLParser):
             self.anchor_attrs.append(attr_map)
 
 
+def _strip_js_comments(js_text: str) -> str:
+    """Remove comentários JS ``//`` e ``/* */`` preservando literais de string e template."""
+    out: list[str] = []
+    i = 0
+    n = len(js_text)
+    in_quote: str | None = None
+    while i < n:
+        ch = js_text[i]
+        nxt = js_text[i + 1] if i + 1 < n else ""
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and js_text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (js_text[i] == "*" and js_text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_quoted_strings(array_body: str) -> list[str]:
+    return re.findall(r"""['"]([^'"]+)['"]""", array_body)
+
+
 def extract_precache_urls(sw_text: str) -> list[str]:
-    match = re.search(r"(?:const|var|let)\s+PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", sw_text)
+    """Extrai literais de ``PRECACHE_URLS`` ignorando comentários JS."""
+    cleaned = _strip_js_comments(sw_text)
+    match = re.search(r"(?:const|var|let)\s+PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];", cleaned)
     if not match:
         return []
-    return re.findall(r"""['"]([^'"]+)['"]""", match.group(1))
+    return _extract_quoted_strings(match.group(1))
+
+
+def extract_bypass_path_prefixes(sw_text: str) -> list[str]:
+    """Extrai literais de ``bypassPathPrefixes`` (array inline ou identificador ``const/let/var``).
+
+    Spreads/templates dinâmicos não são expandidos estaticamente; prefira prefixos de
+    diretório literais (ex.: ``"./data/zarc/"``).
+    """
+    cleaned = _strip_js_comments(sw_text)
+    inline_match = re.search(r"\bbypassPathPrefixes\s*:\s*\[([\s\S]*?)\]", cleaned)
+    if inline_match:
+        return _extract_quoted_strings(inline_match.group(1))
+    ident_match = re.search(
+        r"\bbypassPathPrefixes\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)\b",
+        cleaned,
+    )
+    if not ident_match:
+        return []
+    ident = re.escape(ident_match.group(1))
+    decl_match = re.search(
+        rf"(?:const|let|var)\s+{ident}\s*=\s*\[([\s\S]*?)\]",
+        cleaned,
+    )
+    if not decl_match:
+        return []
+    return _extract_quoted_strings(decl_match.group(1))
+
+
+def _normalize_sw_prefix(raw: str) -> str:
+    cleaned = str(raw).strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lstrip("/")
 
 
 def _check_csp_directives(
@@ -369,5 +449,44 @@ def audit_web_dir(config: WebAuditConfig) -> list[AuditIssue]:
                                 message=f"Módulo JS ausente do PRECACHE_URLS: ./{rel_js}.",
                             )
                         )
+
+            if config.required_sw_bypass_paths:
+                declared_bypasses = [
+                    _normalize_sw_prefix(p) for p in extract_bypass_path_prefixes(sw_text)
+                ]
+                for raw_req in config.required_sw_bypass_paths:
+                    norm_req = _normalize_sw_prefix(raw_req)
+                    if not norm_req:
+                        continue
+                    is_bypassed = any(
+                        norm_req == bp or (bp.endswith("/") and norm_req.startswith(bp))
+                        for bp in declared_bypasses
+                    )
+                    if not is_bypassed:
+                        issues.append(
+                            AuditIssue(
+                                level="error",
+                                code="sw-missing-bypass-prefix",
+                                path="sw.js",
+                                message=(
+                                    f"Prefixo de dados verificados ausente em "
+                                    f"bypassPathPrefixes: {raw_req!r}."
+                                ),
+                            )
+                        )
+                    req_dir = norm_req.rstrip("/") + "/"
+                    for precached in sorted(normalized_precache):
+                        if precached == norm_req or precached.startswith(req_dir):
+                            issues.append(
+                                AuditIssue(
+                                    level="error",
+                                    code="sw-bypass-in-precache",
+                                    path="sw.js",
+                                    message=(
+                                        f"Shard bypassed não pode constar em PRECACHE_URLS: "
+                                        f"{precached!r} (prefixo {raw_req!r})."
+                                    ),
+                                )
+                            )
 
     return issues
