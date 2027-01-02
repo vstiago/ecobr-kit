@@ -46,7 +46,7 @@ def test_registry_loads_all_seven_sites() -> None:
     campo = get_site("campo")
     assert campo.version == "0.7.0"
     assert campo.modules_count == 26
-    assert campo.mcp_tools_count == 26
+    assert campo.mcp_tools_count == 28
     assert campo.accent_light == "#8a5a12"
     atlas = get_site("atlas")
     assert atlas.version == "0.2.1"
