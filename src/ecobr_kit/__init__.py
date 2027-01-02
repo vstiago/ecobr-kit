@@ -61,7 +61,7 @@ from ecobr_kit.web_builder import (
     set_element_hidden,
 )
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 
 __all__ = [
     "ASSET_SOURCES",
